@@ -15,6 +15,24 @@ from .catalog import detect_year_constraint, detect_language_preference
 from .doc_type_resolver import detect_doc_type_from_query, doc_matches_target_doc_type
 from .conversation_resolver import detect_recency_preference, detect_oldest_preference
 
+PRONOUNS_AND_NON_AUTHORS = {
+    "toi", "toii", "minh", "em", "anh", "chi", "ban", "ta", "chung", "ho", "nguoi",
+    "nay", "kia", "do", "ay", "nao", "gi", "sao", "dau", "truong", "thu", "vien",
+    "khoa", "lop", "nganh", "mon", "quy", "dinh", "noi", "kho", "phong", "sach",
+    "tai", "lieu", "giao", "trinh", "luan", "van", "hoc", "phan"
+}
+
+NON_AUTHOR_ENTITIES = {
+    "thu vien", "thu vien qnu", "qnu", "truong", "nha truong", "dh qnu", "dai hoc quy nhon",
+    "trung tam", "trung tam so va hoc lieu", "ban doc", "thu thu", "sinh vien", "giang vien",
+    "nguoi dung", "nguoi muon", "phong doc", "phong doc mo", "phong muon", "phong giao trinh",
+    "kho sach", "phong", "kho", "tang 1", "tang 2", "tang 3", "tang",
+    "quy dinh", "noi quy", "dieu khoan", "chinh sach", "quy che", "huong dan", "thu tuc",
+    "muon tra", "tra sach", "muon sach", "den sach", "mat sach", "gia han sach",
+    "sach", "tai lieu", "giao trinh", "luan van", "luan an", "khoa luan", "bao cao", "tap chi",
+    "khoa", "lop", "nganh", "mon"
+}
+
 
 class AuthorIndex:
     """
@@ -116,6 +134,14 @@ def extract_author_and_remaining(query: str, author_index: Optional[AuthorIndex]
     if re.search(r'\b(?:mo|dong|khoa|canh)\s+cua\b', q_norm) and not re.search(r'\b(?:tac\s+gia|dong\s+tac\s+gia|chu\s+bien)\b', q_norm):
         return None, None, None, None
 
+    # Không nhận diện các câu hỏi về quy chế, nội quy, thời hạn nếu không hỏi tác giả
+    if re.search(r'\b(?:quy\s+dinh|noi\s+quy|chinh\s+sach|dieu\s+khoan|quy\s+che)\b', q_norm) and not re.search(r'\b(?:tac\s+gia|dong\s+tac\s+gia|chu\s+bien)\b', q_norm):
+        return None, None, None, None
+
+    # Không nhận diện hành động mượn/trả sách của thư viện
+    if re.search(r'\b(?:tra|muon|gia\s+han|den|mat|giu|lam\s+mat|lam\s+hong)\s+sach\s+cua\b', q_norm):
+        return None, None, None, None
+
     m = re.search(r'\b(?:sach|tai\s+lieu|giao\s+trinh|an\s+pham)?\s*(?:(?<!\bmo\s)(?<!\bdong\s)(?<!\bkhoa\s)(?<!\bcanh\s)cua\s+(?:tac\s+(?:gia|ga)\s+|tg\s+)?|ve\s+tac\s+(?:gia|ga)\s+|tac\s+(?:gia|ga)\s+|tg\s+)', q_norm)
     if not m:
         m = re.search(r'(?<!\bmo\s)(?<!\bdong\s)(?<!\bkhoa\s)(?<!\bcanh\s)\bcua\s+', q_norm)
@@ -176,16 +202,12 @@ def extract_author_and_remaining(query: str, author_index: Optional[AuthorIndex]
             c_words = cleaned_tail.split()
             if 2 <= len(c_words) <= 5:
                 cand = " ".join(c_words)
-                matched_author = cand
-                remaining = tail[len(cand):].strip()
+                if cand not in NON_AUTHOR_ENTITIES and not all(w in PRONOUNS_AND_NON_AUTHORS for w in c_words):
+                    matched_author = cand
+                    remaining = tail[len(cand):].strip()
             elif len(c_words) == 1:
                 cand = c_words[0]
-                PRONOUNS_AND_NON_AUTHORS = {
-                    "toi", "toii", "minh", "em", "anh", "chi", "ban", "ta", "chung", "ho", "nguoi",
-                    "nay", "kia", "do", "ay", "nao", "gi", "sao", "dau", "truong", "thu", "vien",
-                    "khoa", "lop", "nganh", "mon"
-                }
-                if cand not in PRONOUNS_AND_NON_AUTHORS and len(cand) >= 2:
+                if cand not in PRONOUNS_AND_NON_AUTHORS and len(cand) >= 2 and cand not in NON_AUTHOR_ENTITIES:
                     matched_author = cand
                     remaining = tail[len(cand):].strip()
     else:
@@ -198,7 +220,7 @@ def extract_author_and_remaining(query: str, author_index: Optional[AuthorIndex]
                 matched_author = cand_head
                 remaining = q_norm[len(cand_head):].strip()
 
-    if not matched_author or len(matched_author) < 2:
+    if not matched_author or len(matched_author) < 2 or matched_author in NON_AUTHOR_ENTITIES or all(w in PRONOUNS_AND_NON_AUTHORS for w in matched_author.split()):
         return None, None, None, None
 
     # Resolve display name
@@ -242,11 +264,11 @@ def handle_author_inquiry(query: str, retriever=None, author_index: Optional[Aut
 
     # Step 1: Extract author entity and remaining slots
     author_norm, author_display, remaining, title_cand = extract_author_and_remaining(query, author_index)
-    if not author_norm:
+    if not author_norm or author_norm in NON_AUTHOR_ENTITIES or all(w in PRONOUNS_AND_NON_AUTHORS for w in author_norm.split()):
         return None
 
     # Step 2: Validate not a department / major / subject false positive
-    category_pattern = r"\b(?:nganh|chuyen\s+nganh|khoa|bo\s+mon|mon\s+hoc|mon|nxb|nha\s+xuat\s+ban|truong|lop|chu\s+de|linh\s+vuc|hoc\s+phan)\b"
+    category_pattern = r"\b(?:nganh|chuyen\s+nganh|khoa|bo\s+mon|mon\s+hoc|mon|nxb|nha\s+xuat\s+ban|truong|nha\s+truong|lop|chu\s+de|linh\s+vuc|hoc\s+phan|thu\s+vien|qnu|phong|kho|tang|quy\s+dinh|noi\s+quy|chinh\s+sach|dieu\s+khoan)\b"
     if re.search(category_pattern, author_norm):
         return None
 
@@ -255,7 +277,7 @@ def handle_author_inquiry(query: str, retriever=None, author_index: Optional[Aut
         return None
 
     has_explicit_author = bool(re.search(r"\b(?:tac\s+gia|dong\s+tac\s+gia|chu\s+bien|dich\s+gia|nha\s+van|nha\s+tho)\b", q_norm))
-    if re.search(r"\b(?:sach|tai\s+lieu|giao\s+trinh|an\s+pham)\s+cua\b", q_norm):
+    if re.search(r"\b(?:sach|tai\s+lieu|giao\s+trinh|an\s+pham)\s+cua\b", q_norm) and not re.search(r'\b(?:tra|muon|gia\s+han|den|mat|giu|lam\s+mat|lam\s+hong)\s+sach\s+cua\b', q_norm):
         has_explicit_author = True
     norm_words = author_norm.split()
     if norm_words and norm_words[0] in VIETNAMESE_SURNAMES:
@@ -328,15 +350,21 @@ def handle_author_inquiry(query: str, retriever=None, author_index: Optional[Aut
                 all_author_docs = list(author_index.author_to_docs[author_norm])
             else:
                 # Check if author_norm matches any full author name in the index with word boundary
-                seen_titles = set()
-                pattern = r'(?<!\w)' + re.escape(author_norm) + r'(?!\w)'
-                for key, kdocs in author_index.author_to_docs.items():
-                    if re.search(pattern, key):
-                        for d in kdocs:
-                            t_k = d.get('title', '').strip().lower()
-                            if t_k not in seen_titles:
-                                seen_titles.add(t_k)
-                                all_author_docs.append(d)
+                # Chỉ match substring nếu author_norm nằm trong lexicon hoặc có họ tiếng Việt / từ 3 từ trở lên
+                if (author_norm in getattr(author_index, 'author_lexicon', {})) or (norm_words and norm_words[0] in VIETNAMESE_SURNAMES) or len(norm_words) >= 3:
+                    seen_titles = set()
+                    matched_keys = []
+                    pattern = r'(?<!\w)' + re.escape(author_norm) + r'(?!\w)'
+                    for key, kdocs in author_index.author_to_docs.items():
+                        if re.search(pattern, key):
+                            matched_keys.append(key)
+                            for d in kdocs:
+                                t_k = d.get('title', '').strip().lower()
+                                if t_k not in seen_titles:
+                                    seen_titles.add(t_k)
+                                    all_author_docs.append(d)
+                    if len(matched_keys) == 1 and matched_keys[0] in author_index.author_display_map:
+                        author_display = author_index.author_display_map[matched_keys[0]]
         elif retriever and hasattr(retriever, 'bm25'):
             # Fallback search ONLY if index not yet initialized
             seen = set()

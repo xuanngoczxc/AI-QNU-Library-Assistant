@@ -109,18 +109,23 @@ def clean_query_doc_type_terms(query: str, doc_type: str) -> str:
             r"\bsách\s+kiểm\s+định\b",
         ],
         "Giáo trình": [
+            r"\b(?:tôi\s+|em\s+|mình\s+)?(?:chỉ|mỗi)?\s*(?:tìm|lấy|xem|cần)?\s*(?:mỗi|chỉ)?\s*(?:sách|tài\s+liệu)?\s*(?:giáo\s+trình|sách\s+giáo\s+trình|textbook)\s*(?:thôi|ạ|nhé|nha)?\b",
             r"\b(?:tìm\s+)?(?:sách|tài\s+liệu)?\s*(?:giáo\s+trình|sách\s+giáo\s+trình|textbook)\b",
         ],
         "Tài liệu tham khảo": [
+            r"\b(?:tôi\s+|em\s+|mình\s+)?(?:chỉ|mỗi)?\s*(?:tìm|lấy|xem|cần)?\s*(?:mỗi|chỉ)?\s*(?:sách|tài\s+liệu)?\s*(?:tài\s+liệu\s+tham\s+khảo|sách\s+tham\s+khảo|tham\s+khảo)\s*(?:thôi|ạ|nhé|nha)?\b",
             r"\b(?:tìm\s+)?(?:sách|tài\s+liệu)?\s*(?:tài\s+liệu\s+tham\s+khảo|sách\s+tham\s+khảo|tham\s+khảo)\b",
         ],
         "Luận văn": [
+            r"\b(?:tôi\s+|em\s+|mình\s+)?(?:chỉ|mỗi)?\s*(?:tìm|lấy|xem|cần)?\s*(?:mỗi|chỉ)?\s*(?:sách|tài\s+liệu)?\s*(?:luận\s+văn|luận\s+án|khóa\s+luận|đồ\s+án\s+tốt\s+nghiep)\s*(?:thôi|ạ|nhé|nha)?\b",
             r"\b(?:tìm\s+)?(?:sách|tài\s+liệu)?\s*(?:luận\s+văn|luận\s+án|khóa\s+luận|đồ\s+án\s+tốt\s+nghiep)\b",
         ],
         "Bài giảng": [
+            r"\b(?:tôi\s+|em\s+|mình\s+)?(?:chỉ|mỗi)?\s*(?:tìm|lấy|xem|cần)?\s*(?:mỗi|chỉ)?\s*(?:sách|tài\s+liệu)?\s*bài\s+giảng\s*(?:thôi|ạ|nhé|nha)?\b",
             r"\b(?:tìm\s+)?(?:sách|tài\s+liệu)?\s*bài\s+giảng\b",
         ],
         "Sách bài tập": [
+            r"\b(?:tôi\s+|em\s+|mình\s+)?(?:chỉ|mỗi)?\s*(?:tìm|lấy|xem|cần)?\s*(?:mỗi|chỉ)?\s*(?:sách|tài\s+liệu)?\s*(?:sách\s+bài\s+tập|bài\s+tập)\s*(?:thôi|ạ|nhé|nha)?\b",
             r"\b(?:tìm\s+)?(?:sách|tài\s+liệu)?\s*(?:sách\s+bài\s+tập|bài\s+tập)\b",
         ],
         "Tài liệu chính": [
@@ -135,8 +140,9 @@ def clean_query_doc_type_terms(query: str, doc_type: str) -> str:
     for p in p_list:
         q = re.sub(p, " ", q, flags=re.IGNORECASE)
 
-    # Dọn dẹp các từ nối sót lại ở đầu câu như 'tìm sách', 'để phục vụ cho', 'cho'
+    # Dọn dẹp các từ nối, từ chỉ định giới hạn và đại từ còn sót lại
     q = re.sub(r"^(?:tìm\s+)?(?:sách|tài\s+liệu)?\s*(?:để\s+)?(?:phục\s+vụ\s+(?:cho\s+)?)?", " ", q, flags=re.IGNORECASE)
+    q = re.sub(r"\b(?:chỉ|mỗi|thôi|nhé|nha|ạ|với|tôi|em|mình)\b", " ", q, flags=re.IGNORECASE)
     q = re.sub(r"\s+", " ", q).strip()
     return q
 
@@ -224,9 +230,11 @@ def detect_multiple_doc_types_from_query(query: str) -> list:
     # Bóc bỏ các cụm ghép để xem từ 'sách' có đứng độc lập hoặc nối bằng và/hoặc không
     q_sub = re.sub(r'\b(?:sach\s+bai\s+tap|sach\s+giao\s+trinh|sach\s+tham\s+khao)\b', ' ', q_norm)
     if re.search(r'\b(?:sach)\b', q_sub):
-        # Nếu có từ nối hoặc chỉ thị loại sách: 'sách hoặc...', 'sách và...', 'chỉ lấy sách'
-        if re.search(r'\b(?:sach\s+(?:hoac|va|hay)|(?:hoac|va)\s+sach|chi\s+lay\s+sach|loai\s+sach)\b', q_sub) or len(types_found) > 0:
-            types_found.append('Sách')
+        # Nếu có từ nối hoặc chỉ thị loại sách: 'sách hoặc...', 'sách và...', 'chỉ lấy sách', 'loại sách'
+        # Nhưng loại trừ nếu 'sách' đi cùng cụm thời gian / xuất bản (VD: 'chỉ lấy sách xuất bản từ năm...')
+        if not re.search(r'\b(?:sach|tai\s+lieu|nhung\s+cuon)\s+(?:xuat\s+ban|nam\s+\d{4}|tu\s+nam)\b', q_norm):
+            if re.search(r'\b(?:sach\s+(?:hoac|va|hay)|(?:hoac|va)\s+sach|chi\s+lay\s+sach$|chi\s+lay\s+loai\s+sach|loai\s+sach)\b', q_sub) or len(types_found) > 0:
+                types_found.append('Sách')
 
     if not types_found:
         single = detect_doc_type_from_query(query)

@@ -144,6 +144,11 @@ class PolicyEngine:
         # Không chặn các câu hỏi cá nhân về mượn trả (sách của tôi, sách tôi đang mượn...)
         is_personal_loan = bool(re.search(r"\b(?:sach\s+cua\s+(?:toi|minh|em|anh|chi|ban|ta)|sach\s+(?:toi|minh|em|anh|chi|ban|ta)\s+(?:da\s+|dang\s+)?muon)\b", q))
 
+        # Không chặn các câu hỏi tra cứu sách/tài liệu theo phòng đọc / kho (để RoomResolver xử lý)
+        from .room_resolver import is_room_inventory_query
+        if is_room_inventory_query(q_raw) or is_room_inventory_query(q):
+            return None
+
         if not is_personal_loan:
             # Phát hiện người dùng có ý định tìm kiếm sách/tài liệu/giáo trình cụ thể
             explicit_book_search = [
@@ -459,7 +464,8 @@ class PolicyEngine:
 
         # ── 6. QUY ĐỊNH MƯỢN - TRẢ TÀI LIỆU IN (ĐIỀU 3) ──
         borrow_patterns = [
-            r"\b(?:muon\s+sach\s+ve\s+nha|muon\s+giao\s+trinh|muon\s+tai\s+lieu\s+in|phong\s+doc\s+mo|muon\s+ve\s+nha|muon\s+duoc\s+may\s+cuon|muon\s+bao\s+nhieu\s+cuon|thoi\s+gian\s+muon|thoi\s+han\s+muon|muon\s+duoc\s+bao\s+lau)\b",
+            r"\b(?:muon\s+sach\s+ve\s+nha|muon\s+giao\s+trinh|muon\s+tai\s+lieu\s+in|muon\s+ve\s+nha|muon\s+duoc\s+may\s+cuon|muon\s+bao\s+nhieu\s+cuon|thoi\s+gian\s+muon|thoi\s+han\s+muon|muon\s+duoc\s+bao\s+lau)\b",
+            r"\b(?:quy\s+dinh\s+(?:tai\s+|o\s+)?phong\s+doc\s+mo|muon\s+doc\s+tai\s+phong\s+doc\s+mo|muon\s+tai\s+phong\s+doc\s+mo|doc\s+tai\s+cho\s+o\s+phong\s+doc\s+mo)\b",
             r"\b(?:quy\s+dinh\s+(?:ve\s+viec\s+)?(?:muon\s+tra|tra\s+sach|muon\s+sach|gia\s+han))\b",
             r"\b(?:thoi\s+han|khi\s+nao\s+phai)\s+(?:tra\s+sach|hoan\s+tra)\b",
             r"\b(?:tra\s+sach|muon\s+sach)\s+(?:cua\s+thu\s+vien|tai\s+thu\s+vien)\b",
@@ -684,9 +690,9 @@ class PolicyEngine:
 
         # ── 13. DỰ PHÒNG THÔNG MINH (Smart Article Matcher): Khi câu hỏi liên quan đến quy định/thủ tục thư viện ──
         policy_signals = [
-            r"\b(?:quy\s+dinh|quy\s+che|noi\s+quy|thu\s+tuc|thu\s+vien|muon\s+sach|tra\s+sach|boi\s+thuong|xu\s+ly|vi\s+pham|the\s+thu\s+vien|hoc\s+lieu|lms|tai\s+nguyen|thoi\s+han|den\s+sach)\b"
+            r"\b(?:quy\s+dinh|quy\s+che|noi\s+quy|thu\s+tuc|muon\s+tra\s+sach|boi\s+thuong|xu\s+ly\s+vi\s+pham|the\s+thu\s+vien|den\s+sach)\b"
         ]
-        if any(re.search(p, q) for p in policy_signals) and not re.search(r"^(?:tim\s+sach|tim\s+tai\s+lieu|co\s+sach\s+nao\s+ve)\b", q):
+        if any(re.search(p, q) for p in policy_signals) and not re.search(r"^(?:tim\s+sach|tim\s+tai\s+lieu|co\s+sach\s+nao\s+ve)\b", q) and not ("'" in query or '"' in query):
             best_art = None
             best_score = 0
             q_words = set(re.findall(r"\w+", q))

@@ -192,11 +192,12 @@ def route_conversational_turn(query: str, state: ConversationState) -> RoutedAct
     )
     if m_yr_filter and state.primary_topic:
         yr = int(m_yr_filter.group(1))
-        logger.info("SemanticRouter -> FILTER_UPDATE year_min=%d (doc_types=%s) for topic=%r", yr, multi_types, state.primary_topic)
+        eff_types = [t for t in multi_types if t != 'Sách'] if re.search(r'\b(?:sach|tai\s+lieu|nhung\s+cuon)\s+(?:xuat\s+ban|nam)\b', q_norm) else multi_types
+        logger.info("SemanticRouter -> FILTER_UPDATE year_min=%d (doc_types=%s) for topic=%r", yr, eff_types, state.primary_topic)
         return RoutedAction(
             action_type=RouterActionType.FILTER_UPDATE,
             year_min=yr,
-            doc_types=multi_types,
+            doc_types=eff_types,
             raw_query=q,
         )
 

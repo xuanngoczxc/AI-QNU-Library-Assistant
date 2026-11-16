@@ -836,8 +836,9 @@ def build_catalog_answer(
     # Khử trùng lặp với doc_type: nếu doc_type đã có (ví dụ "giáo trình"), không lặp lại "giáo trình" ở đầu clean_topic
     if doc_type and clean_topic:
         dt_norm = normalize_text(doc_type).lower().strip()
-        clean_topic = re.sub(r'^(?:' + re.escape(dt_norm) + r'|' + re.escape(doc_type.lower()) + r')\s*(?:về\s+)?', '', clean_topic, flags=re.IGNORECASE).strip()
-        if normalize_text(clean_topic).lower().strip() == dt_norm or clean_topic.lower() in ("sách", "giáo trình", "tài liệu", "luận văn", "tài liệu tham khảo"):
+        clean_topic = re.sub(r'^(?:mỗi\s+|chỉ\s+|tôi\s+chỉ\s+|tôi\s+mỗi\s+)?(?:' + re.escape(dt_norm) + r'|' + re.escape(doc_type.lower()) + r')\s*(?:thôi|ạ|nhé|nha)?\s*(?:về\s+)?', '', clean_topic, flags=re.IGNORECASE).strip()
+        clean_topic = re.sub(r'\b(?:mỗi|chỉ|thôi|nhé|nha|ạ)\b', '', clean_topic, flags=re.IGNORECASE).strip()
+        if normalize_text(clean_topic).lower().strip() == dt_norm or clean_topic.lower() in ("sách", "giáo trình", "tài liệu", "luận văn", "tài liệu tham khảo", "", "mỗi thôi", "chỉ", "thôi"):
             clean_topic = ""
 
     # Khử trùng lặp giữa chủ đề và ngành: nếu topic trùng, là tập con hoặc alias/viết tắt của ngành thì xóa topic
@@ -2048,7 +2049,7 @@ def extract_book_title_and_attr(query: str):
         r"\s+\b(?:vay\s+bot|nhi\s+bot|ha\s+bot|ad\s+oi|bot\s+oi|ban\s+oi|thu\s+vien\s+oi)\s*$",
         r"\s+\b(?:vay\s+ad|vay\s+ban|ha\s+ad|ha\s+ban|nhe\s+bot|nha\s+bot)\s*$",
         r"\s+\b(?:vay\s+a|the\s+a|khong\s+a|ko\s+a|dung\s+khong|phai\s+khong)\s*$",
-        r"\s+\b(?:vay|nhi|ha|the|a|nhe|nha|khong|ko|bot|ad|ban)\s*$",
+        r"\s+\b(?:vay|nhi|ha|the|a|nhe|nha|khong|ko|bot|ad|ban|co|con)\s*$",
     ]
     for _ in range(3):
         for tj in trailing_junk:
@@ -2284,7 +2285,28 @@ def handle_book_attribute_inquiry(query: str, retriever_instance=None):
                     rm_clean = re.sub(r':.*$', '', rm).strip()
                     if rm_clean and rm_clean not in all_rooms:
                         all_rooms.append(rm_clean)
-        if all_rooms:
+
+        from lib.room_resolver import detect_room_from_query, doc_matches_room
+        target_room, room_info = detect_room_from_query(query)
+        if target_room:
+            has_in_room = any(doc_matches_room(d, target_room) for d in matching_docs)
+            floor_str = f" ({room_info.get('floor')})" if room_info and room_info.get("floor") else ""
+            if has_in_room:
+                loc_details = []
+                for d in matching_docs:
+                    for l in d.get("locations", []):
+                        if target_room.lower() in l.get("room", "").lower():
+                            accs = ", ".join(l.get("accession_numbers", [])[:3])
+                            c_num = l.get("count", len(l.get("accession_numbers", [])))
+                            loc_details.append(f"• **{target_room}**{floor_str}: {accs} (Số lượng: {c_num} bản)")
+                other_rooms = [rm for rm in all_rooms if target_room.lower() not in rm.lower()]
+                other_str = f"\n\nNgoài ra, tài liệu còn có bản lưu tại: {', '.join(other_rooms)}." if other_rooms else ""
+                loc_txt = "\n".join(loc_details) if loc_details else f"• **{target_room}**{floor_str}"
+                ans = f"Dạ có! Cuốn sách **{title}**{author_str} hiện có bản lưu tại **{target_room}**:\n\n{loc_txt}{other_str}"
+            else:
+                other_str = f"Tuy nhiên, sách đang có bản lưu tại: **{', '.join(all_rooms)}**." if all_rooms else "Hiện tại chưa có bản lưu tại các phòng khác."
+                ans = f"Dạ không! Cuốn sách **{title}**{author_str} hiện **không có bản lưu** tại {target_room}{floor_str}.\n\n{other_str}"
+        elif all_rooms:
             ans = f"Để tra cứu hoặc mượn cuốn sách **{title}**{author_str}, bạn có thể đến các phòng sau trong thư viện:\n\n"
             for rm in all_rooms:
                 ans += f"• **{rm}**\n"
@@ -3205,6 +3227,35 @@ Hãy thực hiện yêu cầu của người dùng một cách chính xác, logi
                 follow_up_suggestions=follow_ups,
             )
 
+        # ── Room / Location Inventory Inquiries (Phòng Đọc Mở 3, Phòng Giáo trình, Phòng Mượn...) ──
+        from lib.room_resolver import resolve_room_query
+        room_res = resolve_room_query(req.query, retriever.bm25.documents, retriever)
+        if room_res is not None:
+            ans = room_res["answer"]
+            f_ups = room_res.get("follow_up_suggestions", [])
+            srcs = room_res.get("sources", [])
+            total_f = room_res.get("total_found", len(srcs))
+            curr_doc = srcs[0] if srcs else None
+            hist = get_session_history(req.session_id)
+            hist.append({
+                "query": req.query,
+                "answer": ans,
+                "search_query": req.query,
+                "topic": "",
+                "source_count": len(srcs),
+                "shown_titles": [s.get("title", "") for s in srcs[:10]],
+            })
+            save_session_history(req.session_id, hist)
+            _record_query_analytics(req.query, total_f)
+            return ChatResponse(
+                answer=ans,
+                sources=srcs,
+                total_sources=len(srcs),
+                total_found=total_f,
+                current_document=curr_doc,
+                follow_up_suggestions=f_ups,
+            )
+
         # ── Library Policy, Opening Hours, Card & Borrowing Inquiries ──
         policy_res = handle_library_policy_inquiry(req.query)
         if policy_res is not None:
@@ -3633,6 +3684,16 @@ Hãy thực hiện yêu cầu của người dùng một cách chính xác, logi
                     _search_cache.set(cache_key, search_results)
             else:
                 search_results = []
+        elif _detected_doc_type and (not search_query or len(search_query.strip()) < 2):
+            dt_all_matches = [
+                {"doc": d, "score": 100.0}
+                for d in retriever.bm25.documents
+                if doc_matches_target_doc_type(d, _detected_doc_type)
+            ]
+            search_results = dt_all_matches
+            catalog_mode = True
+            if use_cache and search_results:
+                _search_cache.set(cache_key, search_results)
         else:
             cache_results = []
             if catalog_mode and not is_list_request:
@@ -3919,15 +3980,14 @@ Hãy thực hiện yêu cầu của người dùng một cách chính xác, logi
                 elif all_major_docs and not search_results:
                     search_results = all_major_docs
 
-        # ── DST Doc types filter (hỗ trợ nhiều loại đồng thời: 'sách hoặc giáo trình') ──
-        _effective_doc_types = dst_state.doc_types if dst_state.doc_types else []
+        # ── Doc types filter (hỗ trợ cả _detected_doc_type lẫn DST đa loại: 'sách hoặc giáo trình') ──
+        _effective_doc_types = dst_state.doc_types if (dst_state and dst_state.doc_types) else ([] if not _detected_doc_type else [_detected_doc_type])
         if _effective_doc_types and search_results:
             dt_filtered_res = [
                 r for r in search_results
                 if doc_matches_target_doc_types(r.get("doc", r), _effective_doc_types)
             ]
-            if dt_filtered_res:
-                search_results = dt_filtered_res
+            search_results = dt_filtered_res
 
         # ── Language filter từ DST hoặc query ──
         _eff_lang = _lang_filter_now or dst_state.language
