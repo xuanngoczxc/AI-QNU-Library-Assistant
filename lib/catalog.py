@@ -1120,20 +1120,19 @@ def filter_by_language(results: list[dict], lang: str) -> list[dict]:
         title = doc.get('title', '') or ''
         location = doc.get('location', '') or ''
         bilingual = doc.get('bilingual_title', '') or ''
+        doc_lang = normalize_text(doc.get('language', '') or '')
         norm_loc = normalize_text(location)
         norm_bilingual = normalize_text(bilingual)
+        has_vn = bool(re.search(r'[\u00C0-\u024F\u1E00-\u1EFF]', title))
         if lang == 'anh':
-            if 'ngoai van' in norm_loc:
+            if doc_lang in ('eng', 'en', 'english', 'tieng anh') or 'ngoai van' in norm_loc:
                 filtered.append(r)
             elif norm_bilingual and 'song ngu' in norm_bilingual:
                 filtered.append(r)
-            elif title:
-                has_vn = bool(re.search(r'[\u00C0-\u024F]', title))
-                if not has_vn and len(title.strip()) > 0:
-                    filtered.append(r)
+            elif title and not has_vn and len(title.strip()) > 0:
+                filtered.append(r)
         elif lang == 'việt':
-            has_vn = bool(re.search(r'[\u00C0-\u024F]', title))
-            if has_vn:
+            if doc_lang in ('vie', 'vi', 'vietnamese', 'tieng viet') or has_vn:
                 filtered.append(r)
         else:
             lang_norm = normalize_text(lang)

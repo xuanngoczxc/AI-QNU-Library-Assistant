@@ -315,16 +315,23 @@ def resolve_canonical_major_from_query(query: str) -> tuple[str, str] | None:
         cleaned
     ).strip()
 
+    # Bóc tách cụm chỉ định ngôn ngữ ("viết bằng tiếng anh", "bằng tiếng trung"...) để không nhầm sang Ngành học
+    _lang_clause_re = r"\b(?:nhung\s+)?(?:duoc\s+)?(?:viet|in|dich|xuat\s+ban)?\s*bang\s+tieng\s+(?:anh|viet|trung|phap|nhat|han|duc|nga)\b"
+    cleaned = re.sub(_lang_clause_re, " ", cleaned).strip()
+    q_norm_major = re.sub(_lang_clause_re, " ", q_norm).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    q_norm_major = re.sub(r"\s+", " ", q_norm_major).strip()
+
     # Kiểm tra xem câu có chứa từ khóa chỉ định ngành rõ ràng không (ngành, chuyên ngành, khoa, học)
     has_major_marker = has_explicit_major_prefix or bool(re.search(
         r"\b(?:nganh|chuyen\s+nganh|khoa|hoc\s+nganh|dan\s+it|sinh\s+vien\s+nganh)\b",
-        q_norm
+        q_norm_major
     ))
 
     # 3. Ưu tiên khớp chính xác hoặc có cụm từ alias
     best_match = None
     best_len = 0
-    is_software_context = bool(re.search(r"\b(website|web|app|ung dung|phan mem|he thong|mo hinh|chatbot|co so du lieu)\b", q_norm))
+    is_software_context = bool(re.search(r"\b(website|web|app|ung dung|phan mem|he thong|mo hinh|chatbot|co so du lieu)\b", q_norm_major))
 
     for major_name, aliases in _NORMALIZED_ALIASES_MAP.items():
         if major_name == "Kỹ thuật xây dựng" and is_software_context:
@@ -338,7 +345,7 @@ def resolve_canonical_major_from_query(query: str) -> tuple[str, str] | None:
                         continue
                     if re.search(r"\b[íìỉĩịÍÌỈĨỊ]t\b", query):
                         continue
-                    if not (has_major_marker or "IT" in query.split() or re.search(r"\b(?:nganh|hoc|sach|tai\s+lieu|dan)\s+it\b", q_norm)):
+                    if not (has_major_marker or "IT" in query.split() or re.search(r"\b(?:nganh|hoc|sach|tai\s+lieu|dan)\s+it\b", q_norm_major)):
                         continue
                 else:
                     if not (has_major_marker or alias.upper() in query.split()):
@@ -353,9 +360,9 @@ def resolve_canonical_major_from_query(query: str) -> tuple[str, str] | None:
                 if len(alias) > best_len:
                     best_match = (major_name, alias)
                     best_len = len(alias)
-            elif len(alias) >= 4 and re.search(pat, q_norm):
+            elif len(alias) >= 4 and re.search(pat, q_norm_major):
                 single_word_ambiguous = {"moi truong", "kinh doanh", "dat dai", "khach san", "du lich"}
-                if alias in single_word_ambiguous and not has_major_marker and len(q_norm.split()) >= 4:
+                if alias in single_word_ambiguous and not has_major_marker and len(q_norm_major.split()) >= 4:
                     continue
 
                 if len(alias) > best_len:

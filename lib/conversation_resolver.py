@@ -255,6 +255,8 @@ def clean_conversational_query(query: str) -> str:
         r"\s*(?:hiện\s+tại\s+)?(?:còn|có)\s+(?:ở\s+)?(?:phòng|kho|kệ|giá|thư viện)\s+.*$",
         r"\s*(?:có\s+)?năm\s+(?:xuất\s+bản\s+)?(?:cũ|sớm|lâu\s+đời|lâu|gần|gần\s+đây|mới)\s+nhất\s*(?:không)?\s*[?.]*$",
         r"\s*\b(?:cũ|sớm|lâu\s+đời|lâu|gần\s+đây|mới\s+nhất|mới)\s+nhất\s*(?:không)?\s*[?.]*$",
+        r"\s*,?\s*(?:nhưng\s+|mà\s+)?(?:được\s+)?(?:viết\s+|in\s+|xuất\s+bản\s+)?bằng\s+tiếng\s+(?:anh|việt|pháp|trung|nhật|hàn|đức|nga)\s*[?.]*$",
+        r"\s*,?\s*(?:nhưng\s+|mà\s+)?(?:được\s+)?(?:viết|biên\s+soạn|in)\s*[?.]*$",
         r"\s*(?:không\s+vậy\s+ạ|không\s+ạ|không\s+nhỉ|được\s+không\s*(?:ạ)?|với\s+ạ|không|ạ|nhé|nha)\s*[?.]*$",
     ]
 
