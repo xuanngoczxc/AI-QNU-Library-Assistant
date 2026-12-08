@@ -47,11 +47,61 @@ export interface BookSource {
   course?: string;
   description?: string;
   is_pdf?: boolean;
+  is_digital_library?: boolean;
+  page?: number;
   pdf_id?: string;
   file_name?: string;
   display_name?: string;
   score?: number;
   copies?: number;
+  is_uploaded?: boolean;
+}
+
+export interface ActiveDocumentInfo {
+  doc_id: string;
+  original_filename: string;
+  title?: string;
+  format?: string;
+  total_pages?: number;
+  total_chunks?: number;
+  size_bytes?: number;
+  created_at?: number;
+}
+
+export interface DigitalBook {
+  doc_id: string;
+  filename: string;
+  title: string;
+  author: string;
+  total_pages: number;
+  total_chunks: number;
+  size_bytes: number;
+  format: string;
+  concepts?: string[];
+  indexed_at: number;
+  status: string;
+  toc?: Array<{ level: number; title: string; page: number }>;
+  sample_chunks?: Array<{ page: number; chapter: string; section: string; content: string }>;
+}
+
+export interface DigitalLibraryResponse {
+  status: string;
+  total_books: number;
+  total_pages: number;
+  total_chunks: number;
+  books: DigitalBook[];
+}
+
+export interface CrossRecommendResult {
+  status: string;
+  doc_id: string;
+  concepts: string[];
+  recommendations: {
+    textbooks: BookSource[];
+    theses: BookSource[];
+    references: BookSource[];
+  };
+  total_recommendations: number;
 }
 
 export interface FollowUpSuggestion {
@@ -149,4 +199,38 @@ export interface RecentActivityEntry {
 export interface RecentActivityResponse {
   entries: RecentActivityEntry[];
 }
+
+export interface BatchTestCase {
+  stt: number;
+  test_id: string;
+  category: string;
+  query: string;
+  intent?: string;
+  difficulty?: string;
+  criteria?: string;
+}
+
+export interface BatchTestResult extends BatchTestCase {
+  actual_answer?: string;
+  total_found?: number;
+  sources?: BookSource[];
+  latency_ms: number;
+  status: 'PASS' | 'PARTIAL' | 'FAIL';
+  eval_reason?: string;
+  tested_at?: string;
+}
+
+export interface BatchTestParseResponse {
+  status: string;
+  filename: string;
+  total_cases: number;
+  categories: string[];
+  cases: BatchTestCase[];
+}
+
+export interface BatchTestExecuteResponse {
+  status: string;
+  result: BatchTestResult;
+}
+
 

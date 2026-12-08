@@ -168,7 +168,7 @@ def clean_conversational_query(query: str) -> str:
         return ""
     if re.search(r"^(?:có\s+)?(?:tài\s+liệu|sách)\s+nào\s+(?:phù\s+hợp|dành)\s+cho\s+(?:người|sinh\s+viên)?\s*(?:chưa\s+biết\s+lập\s+trình|chưa\s+biết\s+gì|mới\s+bắt\s+đầu|mới\s+học)\s*(?:không)?\s*[?.]*$", query, flags=re.IGNORECASE):
         return ""
-    q = query.strip().lstrip(",.-; ")
+    q = re.sub(r'^[\s\[\]{}<>|*~`.,;:!?\\]+|[\s\[\]{}<>|*~`.,;:!?\\]+$', '', query).strip()
 
     # 1. Bóc tiền tố giao tiếp & khung câu hỏi & hành vi lựa chọn tiếp nối & bối cảnh nghiên cứu
     prefixes = [
@@ -291,6 +291,15 @@ def clean_conversational_query(query: str) -> str:
         if is_follow_up_refinement(query):
             return ""
         return query.strip()
+
+    from .text_utils import normalize_text
+    q_norm_final = normalize_text(q).strip()
+    if q_norm_final in {
+        "nay", "do", "kia", "day", "ay", "tren", "vua roi", "vua nay",
+        "chu de nay", "chu de do", "van de nay", "van de do",
+        "tai lieu nay", "sach nay", "nganh nay", "loai nay", "cuon nay",
+    }:
+        return ""
     return q
 
 

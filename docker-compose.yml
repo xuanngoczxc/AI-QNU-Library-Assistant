@@ -24,6 +24,7 @@ services:
     volumes:
       - ./Data:/code/Data
       - ./usage-logs:/code/usage-logs
+      - ./storage:/code/storage
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
       interval: 30s

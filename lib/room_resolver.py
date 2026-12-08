@@ -468,8 +468,8 @@ def resolve_room_query(
                 f"Dưới đây là các tài liệu nổi bật hiện có trong phòng để bạn tra cứu:"
             )
 
-    # Chuyển đổi thành sources (giới hạn tối đa 50 tài liệu hiển thị dạng card)
-    sources = [build_room_source_item(d) for d in filtered_docs[:min(len(filtered_docs), 50)]]
+    # Chuyển đổi thành sources (trả về toàn bộ tài liệu khớp, UI tự phân trang 15 thẻ/trang)
+    sources = [build_room_source_item(d) for d in filtered_docs]
 
     # Đề xuất câu hỏi tiếp theo thông minh
     follow_ups = []

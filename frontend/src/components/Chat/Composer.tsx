@@ -82,7 +82,7 @@ export const Composer: React.FC<ComposerProps> = ({
           placeholder={
             selectedMajor
               ? `Hỏi tài liệu ngành ${selectedMajor}...`
-              : 'Nhập câu hỏi tra cứu sách, giáo trình, vị trí...'
+              : 'Nhập câu hỏi tra cứu sách, giáo trình, vị trí, nội dung...'
           }
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}

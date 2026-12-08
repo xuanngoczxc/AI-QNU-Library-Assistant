@@ -1,7 +1,9 @@
 import React, { useRef } from 'react';
-import { BarChart3, MessageSquare, Upload, LogOut } from 'lucide-react';
+import { BarChart3, MessageSquare, Upload, LogOut, BookOpen, CheckSquare } from 'lucide-react';
 
 interface AdminSidebarProps {
+  currentView: 'overview' | 'digital-docs' | 'batch-test';
+  onSelectView: (view: 'overview' | 'digital-docs' | 'batch-test') => void;
   onUploadExcel: (file: File) => void;
   onLogout: () => void;
   onGoToChat: () => void;
@@ -10,6 +12,8 @@ interface AdminSidebarProps {
 }
 
 export const AdminSidebar: React.FC<AdminSidebarProps> = ({
+  currentView,
+  onSelectView,
   onUploadExcel,
   onLogout,
   onGoToChat,
@@ -45,23 +49,55 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
         </div>
 
         <nav className="admin-nav">
-          <button type="button" className="admin-nav-item active">
+          <button
+            type="button"
+            className={`admin-nav-item ${currentView === 'overview' ? 'active' : ''}`}
+            onClick={() => {
+              onSelectView('overview');
+              onCloseMobile();
+            }}
+          >
             <BarChart3 size={17} />
-            <span>Tổng quan</span>
+            <span>Tổng quan Tra cứu</span>
           </button>
 
-          <button type="button" className="admin-nav-item" onClick={onGoToChat}>
-            <MessageSquare size={17} />
-            <span>Giao diện Chat</span>
+          <button
+            type="button"
+            className={`admin-nav-item ${currentView === 'digital-docs' ? 'active' : ''}`}
+            onClick={() => {
+              onSelectView('digital-docs');
+              onCloseMobile();
+            }}
+          >
+            <BookOpen size={17} />
+            <span>Tài liệu Số Toàn văn</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-nav-item ${currentView === 'batch-test' ? 'active' : ''}`}
+            onClick={() => {
+              onSelectView('batch-test');
+              onCloseMobile();
+            }}
+          >
+            <CheckSquare size={17} />
+            <span>Kiểm thử Tự động</span>
           </button>
 
           <button
             type="button"
             className="admin-nav-item"
             onClick={() => fileInputRef.current?.click()}
+            title="Tải lên tệp Excel 37.559 tài liệu sách in Thư viện QNU"
           >
             <Upload size={17} />
-            <span>Cập nhật dữ liệu</span>
+            <span>Cập nhật File Excel</span>
+          </button>
+
+          <button type="button" className="admin-nav-item" onClick={onGoToChat}>
+            <MessageSquare size={17} />
+            <span>Giao diện Chat Sinh viên</span>
           </button>
 
           <button

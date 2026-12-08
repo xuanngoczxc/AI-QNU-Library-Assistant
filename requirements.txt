@@ -13,9 +13,16 @@ pandas
 openpyxl
 pydantic
 
-# PDF Processing
+# PDF & Document Processing (Markdown-First RAG)
+pymupdf>=1.23.0
+pymupdf4llm>=0.0.17
 markitdown[pdf]>=0.1.6
+ebooklib>=0.18
+beautifulsoup4>=4.12.0
 pypdf>=3.0
+
+# Vector & Document Search
+qdrant-client>=1.7.0
 
 # Network & Utilities
 python-dotenv

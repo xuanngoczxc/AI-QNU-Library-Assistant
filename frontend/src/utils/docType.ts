@@ -5,6 +5,7 @@ import type { BookSource } from '../types';
  * tránh việc bị tách nhóm do khoảng trắng hoặc định dạng khác nhau (ví dụ: 'Giáo trình/Tài liệu tham khảo' vs 'Giáo trình / Tài liệu tham khảo').
  */
 export function normalizeDocType(raw?: string, book?: BookSource): string {
+  if (book?.is_uploaded) return 'Tài liệu tải lên';
   const trimmed = (raw || '').trim();
   if (trimmed && trimmed !== 'N/A' && trimmed !== 'Unknown' && trimmed !== 'nan' && trimmed !== 'Khác') {
     const low = trimmed.toLowerCase();

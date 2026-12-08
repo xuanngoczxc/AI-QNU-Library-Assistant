@@ -50,10 +50,9 @@ function getVisiblePages(currentPage: number, totalPages: number): (number | str
 }
 
 export const SourcesList: React.FC<SourcesListProps> = ({ sources, totalFound }) => {
-  if (!sources || sources.length === 0) return null;
-
   // 1. Nhóm các quyển sách theo loại tài liệu (doc_type) với suy luận thông minh
   const groupedSources = useMemo(() => {
+    if (!sources || sources.length === 0) return [];
     const map: Record<string, BookSource[]> = {};
     for (const book of sources) {
       const dt = normalizeDocType(book.doc_type || book.loai_tai_lieu, book);
@@ -64,29 +63,34 @@ export const SourcesList: React.FC<SourcesListProps> = ({ sources, totalFound })
     return Object.entries(map).sort((a, b) => b[1].length - a[1].length);
   }, [sources]);
 
-  // 2. State mở/đóng accordion cho từng loại tài liệu (Mặc định mở nhóm đầu tiên)
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
-    const init: Record<string, boolean> = {};
-    groupedSources.forEach(([dtName], idx) => {
-      init[dtName] = idx === 0; // Mặc định mở nhóm đầu tiên
-    });
-    return init;
-  });
+  // 2. Tab loại tài liệu đang chọn ('ALL' hoặc tên loại tài liệu)
+  const [activeTab, setActiveTab] = useState<string>('ALL');
 
-  // 3. State trang hiện tại của từng nhóm
+  // 3. State trang hiện tại của từng tab
   const [groupPages, setGroupPages] = useState<Record<string, number>>({});
 
-  const toggleGroup = (dtName: string) => {
-    setOpenGroups((prev) => ({
-      ...prev,
-      [dtName]: !prev[dtName],
-    }));
-  };
+  if (!sources || sources.length === 0) return null;
 
-  const setPage = (dtName: string, newPage: number) => {
+  const effectiveTab =
+    activeTab === 'ALL' || groupedSources.some(([dtName]) => dtName === activeTab)
+      ? activeTab
+      : 'ALL';
+
+  const activeItems =
+    effectiveTab === 'ALL'
+      ? sources
+      : (groupedSources.find(([dtName]) => dtName === effectiveTab)?.[1] ?? sources);
+
+  const currentPage = groupPages[effectiveTab] || 1;
+  const totalPages = Math.ceil(activeItems.length / PAGE_SIZE);
+  const startIdx = (currentPage - 1) * PAGE_SIZE;
+  const endIdx = Math.min(startIdx + PAGE_SIZE, activeItems.length);
+  const currentItems = activeItems.slice(startIdx, endIdx);
+
+  const setPage = (tabName: string, newPage: number) => {
     setGroupPages((prev) => ({
       ...prev,
-      [dtName]: newPage,
+      [tabName]: newPage,
     }));
   };
 
@@ -101,87 +105,91 @@ export const SourcesList: React.FC<SourcesListProps> = ({ sources, totalFound })
         </span>
       </div>
 
-      <div className="sources-grid">
-        {groupedSources.map(([dtName, items], gIdx) => {
-          const isOpen = Boolean(openGroups[dtName]);
-          const currentPage = groupPages[dtName] || 1;
-          const totalPages = Math.ceil(items.length / PAGE_SIZE);
+      {groupedSources.length > 1 && (
+        <div className="doc-type-tabs" role="tablist" aria-label="Lọc theo loại tài liệu">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === 'ALL'}
+            className={`doc-type-tab ${effectiveTab === 'ALL' ? 'active' : ''}`}
+            onClick={() => setActiveTab('ALL')}
+          >
+            <Folder size={14} />
+            <span>Tất cả</span>
+            <span className="doc-type-tab-badge">{sources.length}</span>
+          </button>
 
-          const startIdx = (currentPage - 1) * PAGE_SIZE;
-          const endIdx = Math.min(startIdx + PAGE_SIZE, items.length);
-          const currentItems = items.slice(startIdx, endIdx);
-
-          return (
-            <div key={dtName} className="doc-group-section">
+          {groupedSources.map(([dtName, items]) => {
+            const isActive = effectiveTab === dtName;
+            return (
               <button
                 type="button"
-                className={`doc-group-header ${isOpen ? 'open' : ''}`}
-                onClick={() => toggleGroup(dtName)}
-                aria-expanded={isOpen}
+                role="tab"
+                aria-selected={isActive}
+                key={dtName}
+                className={`doc-type-tab ${isActive ? 'active' : ''}`}
+                onClick={() => setActiveTab(dtName)}
               >
-                <ChevronRight size={16} className="doc-group-chevron" />
-                <span className="doc-group-icon">{getDocTypeIcon(dtName)}</span>
-                <span className="doc-group-title">Loại tài liệu: {dtName}</span>
-                <span className="doc-group-badge">{items.length}</span>
+                <span className="doc-type-tab-icon">{getDocTypeIcon(dtName)}</span>
+                <span>{dtName}</span>
+                <span className="doc-type-tab-badge">{items.length}</span>
               </button>
+            );
+          })}
+        </div>
+      )}
 
-              {isOpen && (
-                <div className="doc-group-body">
-                  {currentItems.map((book, idx) => (
-                    <BookCard key={gIdx + '-' + (startIdx + idx)} book={book} />
-                  ))}
+      <div className="doc-group-list">
+        {currentItems.map((book, idx) => (
+          <BookCard key={`${effectiveTab}-${startIdx + idx}`} book={book} />
+        ))}
 
-                  {totalPages > 1 && (
-                    <div className="sources-pagination">
-                      <button
-                        type="button"
-                        className="sources-page-btn nav-btn"
-                        onClick={() => setPage(dtName, currentPage - 1)}
-                        disabled={currentPage <= 1}
-                      >
-                        <ChevronLeft size={13} />
-                        <span>Trước</span>
-                      </button>
+        {totalPages > 1 && (
+          <div className="sources-pagination">
+            <button
+              type="button"
+              className="sources-page-btn nav-btn"
+              onClick={() => setPage(effectiveTab, currentPage - 1)}
+              disabled={currentPage <= 1}
+            >
+              <ChevronLeft size={13} />
+              <span>Trước</span>
+            </button>
 
-                      <div className="sources-page-numbers">
-                        {getVisiblePages(currentPage, totalPages).map((p, idx) => {
-                          if (p === '...') {
-                            return (
-                              <span key={`dots-${idx}`} className="sources-page-dots">
-                                ...
-                              </span>
-                            );
-                          }
-                          const pageNum = p as number;
-                          return (
-                            <button
-                              type="button"
-                              key={pageNum}
-                              className={`sources-page-btn num-btn ${pageNum === currentPage ? 'active' : ''}`}
-                              onClick={() => setPage(dtName, pageNum)}
-                            >
-                              {pageNum}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <button
-                        type="button"
-                        className="sources-page-btn nav-btn"
-                        onClick={() => setPage(dtName, currentPage + 1)}
-                        disabled={currentPage >= totalPages}
-                      >
-                        <span>Sau</span>
-                        <ChevronRight size={13} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
+            <div className="sources-page-numbers">
+              {getVisiblePages(currentPage, totalPages).map((p, idx) => {
+                if (p === '...') {
+                  return (
+                    <span key={`dots-${idx}`} className="sources-page-dots">
+                      ...
+                    </span>
+                  );
+                }
+                const pageNum = p as number;
+                return (
+                  <button
+                    type="button"
+                    key={pageNum}
+                    className={`sources-page-btn num-btn ${pageNum === currentPage ? 'active' : ''}`}
+                    onClick={() => setPage(effectiveTab, pageNum)}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
             </div>
-          );
-        })}
+
+            <button
+              type="button"
+              className="sources-page-btn nav-btn"
+              onClick={() => setPage(effectiveTab, currentPage + 1)}
+              disabled={currentPage >= totalPages}
+            >
+              <span>Sau</span>
+              <ChevronRight size={13} />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -731,3 +731,70 @@ def check_relevance_gate(query: str, hits: list) -> bool:
                 return False
                 
     return True
+
+
+_STRAY_BOUNDARY_RE = re.compile(r'^[\s\[\]{}()<>|*~`.,;:!?/\\"\']+|[\s\[\]{}()<>|*~`.,;:!?/\\"\']+$')
+_STRAY_INNER_RE = re.compile(r'[\[\]{}<>|~`]')
+_TOPIC_JUNK_TOKENS = {
+    "nay", "do", "kia", "day", "ay", "tren", "vua", "roi",
+    "vay", "the", "a", "nhe", "nha", "nhi", "ha", "ho",
+    "khong", "ko", "nao", "gi", "sao", "dau",
+}
+
+
+def sanitize_display_topic(topic: str) -> str:
+    """Làm sạch ký tự đặc biệt dư thừa và các trợ từ/đại từ chỉ định khỏi tên chủ đề hiển thị."""
+    if not topic:
+        return ""
+    t = _STRAY_INNER_RE.sub(" ", str(topic))
+    t = _STRAY_BOUNDARY_RE.sub("", t).strip()
+    t = re.sub(r'\s+', ' ', t).strip()
+    if not t:
+        return ""
+    words = t.split()
+    while words and normalize_text(words[-1]) in _TOPIC_JUNK_TOKENS:
+        words.pop()
+    while words and normalize_text(words[0]) in {"nay", "do", "kia", "day", "ay", "vay", "the"}:
+        words.pop(0)
+    t = " ".join(words).strip()
+    t = _STRAY_BOUNDARY_RE.sub("", t).strip()
+    return t
+
+
+def is_topic_grounded_in_results(topic: str, search_results: list, max_check: int = 5) -> bool:
+    """
+    Kiểm chứng chủ đề hiển thị có thực sự xuất hiện trong top kết quả tìm được hay không
+    (Grounded Topic Check — < 0.5ms CPU). Tránh hiển thị các từ cắt nhầm như 'về Này'.
+    """
+    if not topic or not search_results:
+        return True
+    t_norm = normalize_text(topic)
+    if not t_norm:
+        return False
+    if t_norm.startswith("xuat ban ") or t_norm.startswith("nam "):
+        return True
+
+    tokens = [
+        w for w in re.findall(r'\w+', t_norm)
+        if len(w) >= 2 and w not in _TOPIC_JUNK_TOKENS
+        and w not in {"ve", "cua", "va", "cho", "tai", "trong", "thuoc", "cac", "nhung", "mot"}
+    ]
+    if not tokens:
+        return False
+
+    corpus_parts = []
+    for h in search_results[:max_check]:
+        d = h.get("doc", h) if isinstance(h, dict) else {}
+        if not isinstance(d, dict):
+            continue
+        corpus_parts.append(
+            f"{d.get('title', '')} {d.get('subject', '')} {d.get('major', '')} "
+            f"{d.get('doc_type', '')} {d.get('keywords', '')} {d.get('flat_text', '')[:300]}"
+        )
+    corpus_norm = normalize_text(" ".join(corpus_parts))
+    if not corpus_norm:
+        return True
+
+    corpus_tokens = set(re.findall(r'\w+', corpus_norm))
+    matched = sum(1 for tok in tokens if tok in corpus_tokens)
+    return (matched / len(tokens)) >= 0.5

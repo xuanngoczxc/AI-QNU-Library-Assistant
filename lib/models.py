@@ -12,6 +12,7 @@ class ChatRequest(BaseModel):
     session_id: str = "default"
     major: str = None
     doc_type: Optional[str] = None
+    active_doc_id: Optional[str] = None
     client_ip: str = ""
     user_agent: str = ""
 
@@ -59,6 +60,11 @@ class DocumentChatRequest(BaseModel):
     chapter: Optional[int] = None
     search_type: str = "full_pdf"
     session_id: str = "default"
+
+class CrossRecommendRequest(BaseModel):
+    doc_id: str
+    session_id: str = "default"
+    top_k: int = 10
 
 class FacetRequest(BaseModel):
     query: str

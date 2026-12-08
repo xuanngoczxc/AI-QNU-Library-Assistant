@@ -2,7 +2,15 @@ import type {
   FacultiesResponse,
   BrowseDocumentResponse,
   BookSource,
-  FollowUpSuggestion
+  FollowUpSuggestion,
+  ActiveDocumentInfo,
+  CrossRecommendResult,
+  DigitalBook,
+  DigitalLibraryResponse,
+  BatchTestCase,
+  BatchTestResult,
+  BatchTestParseResponse,
+  BatchTestExecuteResponse
 } from '../types';
 
 export interface StreamChatCallbacks {
@@ -18,7 +26,8 @@ export async function fetchChatStream(
   query: string,
   sessionId: string,
   signal: AbortSignal,
-  callbacks: StreamChatCallbacks
+  callbacks: StreamChatCallbacks,
+  activeDocId?: string
 ): Promise<void> {
   const response = await fetch('/chat/stream', {
     method: 'POST',
@@ -26,6 +35,7 @@ export async function fetchChatStream(
     body: JSON.stringify({
       query,
       session_id: sessionId,
+      active_doc_id: activeDocId,
       client_ip: '',
       user_agent: navigator.userAgent,
     }),
@@ -176,6 +186,79 @@ export async function deleteAdminFile(token: string, fileName: string) {
   return data;
 }
 
+export async function fetchAdminDigitalDocs(token: string): Promise<DigitalLibraryResponse> {
+  const res = await fetch('/api/admin/digital-docs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Không thể tải danh mục tài liệu số');
+  }
+  return res.json();
+}
+
+export async function uploadAdminDigitalDoc(token: string, file: File): Promise<{ status: string; book: DigitalBook }> {
+  const fd = new FormData();
+  fd.append('token', token);
+  fd.append('file', file);
+  const res = await fetch('/api/admin/digital-docs/upload', {
+    method: 'POST',
+    body: fd,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || 'Upload tài liệu số thất bại');
+  return data;
+}
+
+export async function syncAdminDigitalDocs(token: string): Promise<DigitalLibraryResponse> {
+  const res = await fetch('/api/admin/digital-docs/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Đồng bộ tài liệu số thất bại');
+  }
+  return res.json();
+}
+
+export async function deleteAdminDigitalDoc(token: string, docId: string): Promise<{ status: string }> {
+  const res = await fetch('/api/admin/digital-docs/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, doc_id: docId }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || 'Xóa tài liệu số thất bại');
+  return data;
+}
+
+export async function fetchAdminDigitalDocDetail(token: string, docId: string): Promise<{ status: string; book: DigitalBook }> {
+  const res = await fetch('/api/admin/digital-docs/detail', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, doc_id: docId }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Không thể lấy chi tiết tài liệu');
+  }
+  return res.json();
+}
+
+export function getAdminDigitalDocRawUrl(token: string, docId: string, download?: boolean): string {
+  const dlParam = download ? '&download=1' : '';
+  return `/api/admin/digital-docs/raw/${encodeURIComponent(docId)}?token=${encodeURIComponent(token)}${dlParam}`;
+}
+
+export function getDigitalDocViewUrl(docId: string, page?: number): string {
+  const pageHash = page && page > 1 ? `page=${page}&` : '';
+  return `/api/digital-docs/view/${encodeURIComponent(docId)}#${pageHash}toolbar=0&navpanes=0&scrollbar=1`;
+}
+
 export async function fetchUsageAnalytics(dateFrom?: string, dateTo?: string) {
   let url = '/api/usage/analytics';
   const params: string[] = [];
@@ -193,4 +276,120 @@ export async function fetchRecentActivity(limit = 10) {
   if (!res.ok) throw new Error('Không thể tải hoạt động gần đây');
   return res.json();
 }
+
+export async function uploadDocument(
+  file: File,
+  sessionId: string
+): Promise<{ status: string; doc_id: string; meta: ActiveDocumentInfo; message: string }> {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('session_id', sessionId);
+  const res = await fetch('/api/documents/upload', {
+    method: 'POST',
+    body: fd,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Upload failed with HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchSessionDocument(
+  sessionId: string
+): Promise<{ status: string; active_doc: ActiveDocumentInfo | null }> {
+  const res = await fetch(`/api/documents/session/${sessionId}`);
+  if (!res.ok) throw new Error('Không thể lấy thông tin tài liệu hiện tại');
+  return res.json();
+}
+
+export async function removeSessionDocument(
+  sessionId: string
+): Promise<{ status: string; cleared: boolean }> {
+  const res = await fetch(`/api/documents/session/${sessionId}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw new Error('Không thể gỡ tài liệu khỏi phiên làm việc');
+  return res.json();
+}
+
+export async function getCrossRecommendations(
+  docId: string,
+  sessionId?: string
+): Promise<CrossRecommendResult> {
+  const res = await fetch('/api/documents/cross-recommend', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ doc_id: docId, session_id: sessionId }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Gợi ý thất bại với HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Batch Test Runner API
+// ═══════════════════════════════════════════════════════════════
+
+export async function parseBatchTestFile(token: string, file: File): Promise<BatchTestParseResponse> {
+  const fd = new FormData();
+  fd.append('token', token);
+  fd.append('file', file);
+  const res = await fetch('/api/admin/batch-test/parse-file', {
+    method: 'POST',
+    body: fd,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Lỗi tải file kiểm thử (HTTP ${res.status})`);
+  }
+  return res.json();
+}
+
+export async function loadBatchTestPreset(token: string): Promise<BatchTestParseResponse> {
+  const res = await fetch('/api/admin/batch-test/load-preset', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Lỗi nạp bộ câu hỏi chuẩn (HTTP ${res.status})`);
+  }
+  return res.json();
+}
+
+export async function executeSingleBatchTest(
+  token: string,
+  testCase: BatchTestCase,
+  sessionId?: string
+): Promise<BatchTestExecuteResponse> {
+  const res = await fetch('/api/admin/batch-test/execute-single', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, case: testCase, session_id: sessionId }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Lỗi thực thi ca test (HTTP ${res.status})`);
+  }
+  return res.json();
+}
+
+export async function exportBatchTestExcel(token: string, results: BatchTestResult[]): Promise<Blob> {
+  const res = await fetch('/api/admin/batch-test/export-excel', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, results }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Lỗi xuất file Excel (HTTP ${res.status})`);
+  }
+  return res.blob();
+}
+
+
 

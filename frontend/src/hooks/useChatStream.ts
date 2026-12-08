@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback } from 'react';
-import type { ChatMessage, BookSource, FollowUpSuggestion } from '../types';
-import { fetchChatStream } from '../services/api';
+import type { ChatMessage, BookSource, FollowUpSuggestion, ActiveDocumentInfo } from '../types';
+import { fetchChatStream, uploadDocument, removeSessionDocument } from '../services/api';
 
 function getCurrentTime(): string {
   return new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
@@ -12,8 +12,92 @@ export function useChatStream() {
   const [statusText, setStatusText] = useState<string>('Sẵn sàng');
   const [statusType, setStatusType] = useState<'ok' | 'loading' | 'error'>('ok');
   const [sessionId] = useState<string>(() => 'session_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7));
+  const [activeDoc, setActiveDoc] = useState<ActiveDocumentInfo | null>(null);
+  const [isUploadingDoc, setIsUploadingDoc] = useState<boolean>(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  const uploadDoc = useCallback(async (file: File) => {
+    setIsUploadingDoc(true);
+    const userMsg: ChatMessage = {
+      id: 'user_' + Date.now(),
+      sender: 'user',
+      text: `📎 Đã tải lên tài liệu: **${file.name}** (${(file.size / 1024).toFixed(1)} KB)`,
+      timestamp: getCurrentTime(),
+    };
+    const botMsgId = 'bot_' + Date.now();
+    const botMsgPlaceholder: ChatMessage = {
+      id: botMsgId,
+      sender: 'bot',
+      text: '⏳ Đang chuyển đổi định dạng Markdown và lập chỉ mục nội dung...',
+      timestamp: getCurrentTime(),
+      isStreaming: true,
+    };
+    setMessages((prev) => [...prev, userMsg, botMsgPlaceholder]);
+
+    try {
+      const res = await uploadDocument(file, sessionId);
+      setActiveDoc(res.meta);
+      const meta = res.meta;
+      const title = meta.title || meta.original_filename;
+      const introText = `Đã phân tích tài liệu **${title}** thành công! 📄\n\n- **Định dạng:** ${meta.format || 'Văn bản'}\n- **Quy mô:** ${meta.total_pages || 1} trang (${meta.total_chunks || 0} đoạn trích)\n\nBạn có thể đặt câu hỏi về nội dung tài liệu (câu trả lời sẽ có trích dẫn [Trang X, Mục Y]), hoặc nhấn nút bên dưới để tìm tài liệu liên quan tại thư viện QNU.`;
+
+      const docSrc: BookSource = {
+        doc_id: res.doc_id,
+        title: title,
+        format: meta.format || 'PDF',
+        location: `Tài liệu tải lên (${meta.total_pages || 1} trang)`,
+        is_uploaded: true,
+      };
+
+      const followUps: FollowUpSuggestion[] = [
+        { label: '🔍 Tìm sách liên quan tại Thư viện QNU', query: `tìm sách liên quan đến bài viết ${title}` },
+        { label: '📑 Tóm tắt nội dung chính', query: 'tóm tắt các điểm chính của tài liệu này' },
+        { label: '🎯 Phương pháp & kết quả chính', query: 'phương pháp và kết quả chính trong tài liệu là gì?' },
+      ];
+
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === botMsgId
+            ? {
+                ...m,
+                text: introText,
+                isStreaming: false,
+                sources: [docSrc],
+                totalFound: 1,
+                followUps,
+              }
+            : m
+        )
+      );
+    } catch (err: any) {
+      const errMsg = err.message || 'Lỗi xử lý tài liệu';
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === botMsgId
+            ? {
+                ...m,
+                text: `⚠️ Không thể xử lý tệp: ${errMsg}`,
+                isStreaming: false,
+                isError: true,
+              }
+            : m
+        )
+      );
+      throw err;
+    } finally {
+      setIsUploadingDoc(false);
+    }
+  }, [sessionId]);
+
+  const removeDoc = useCallback(async () => {
+    try {
+      await removeSessionDocument(sessionId);
+    } catch {
+      // Ignore
+    }
+    setActiveDoc(null);
+  }, [sessionId]);
 
   const sendMessage = useCallback(async (queryText: string) => {
     const trimmed = queryText.trim();
@@ -64,46 +148,52 @@ export function useChatStream() {
     let fetchedFollowUps: FollowUpSuggestion[] = [];
 
     try {
-      await fetchChatStream(trimmed, sessionId, abortController.signal, {
-        onChunk: (chunk) => {
-          accumulatedText += chunk;
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === botMsgId
-                ? { ...msg, text: accumulatedText, isStreaming: true }
-                : msg
-            )
-          );
+      await fetchChatStream(
+        trimmed,
+        sessionId,
+        abortController.signal,
+        {
+          onChunk: (chunk) => {
+            accumulatedText += chunk;
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === botMsgId
+                  ? { ...msg, text: accumulatedText, isStreaming: true }
+                  : msg
+              )
+            );
+          },
+          onSources: (sources) => {
+            fetchedSources = sources;
+          },
+          onTotalFound: (total) => {
+            fetchedTotal = total;
+          },
+          onFollowUps: (followUps) => {
+            fetchedFollowUps = followUps;
+          },
+          onDone: () => {
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === botMsgId
+                  ? {
+                      ...msg,
+                      text: accumulatedText,
+                      isStreaming: false,
+                      sources: fetchedSources,
+                      totalFound: fetchedTotal,
+                      followUps: fetchedFollowUps,
+                    }
+                  : msg
+              )
+            );
+          },
+          onError: (errMsg) => {
+            throw new Error(errMsg);
+          },
         },
-        onSources: (sources) => {
-          fetchedSources = sources;
-        },
-        onTotalFound: (total) => {
-          fetchedTotal = total;
-        },
-        onFollowUps: (followUps) => {
-          fetchedFollowUps = followUps;
-        },
-        onDone: () => {
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === botMsgId
-                ? {
-                    ...msg,
-                    text: accumulatedText,
-                    isStreaming: false,
-                    sources: fetchedSources,
-                    totalFound: fetchedTotal,
-                    followUps: fetchedFollowUps,
-                  }
-                : msg
-            )
-          );
-        },
-        onError: (errMsg) => {
-          throw new Error(errMsg);
-        },
-      });
+        activeDoc?.doc_id
+      );
 
       setStatusText('Sẵn sàng');
       setStatusType('ok');
@@ -139,7 +229,7 @@ export function useChatStream() {
       setIsStreaming(false);
       abortControllerRef.current = null;
     }
-  }, [isStreaming, sessionId]);
+  }, [isStreaming, sessionId, activeDoc]);
 
   const stopStreaming = useCallback(() => {
     if (abortControllerRef.current) {
@@ -151,15 +241,24 @@ export function useChatStream() {
   const clearChat = useCallback(() => {
     stopStreaming();
     setMessages([]);
+    if (activeDoc) {
+      removeSessionDocument(sessionId).catch(() => {});
+      setActiveDoc(null);
+    }
     setStatusText('Sẵn sàng');
     setStatusType('ok');
-  }, [stopStreaming]);
+  }, [stopStreaming, activeDoc, sessionId]);
 
   return {
     messages,
     isStreaming,
     statusText,
     statusType,
+    sessionId,
+    activeDoc,
+    isUploadingDoc,
+    uploadDoc,
+    removeDoc,
     sendMessage,
     stopStreaming,
     clearChat,

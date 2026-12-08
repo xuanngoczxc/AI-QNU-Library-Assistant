@@ -19,7 +19,7 @@ from typing import Optional
 from collections import OrderedDict
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Body, Request
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Body, Request, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
@@ -29,16 +29,41 @@ from lib.config import (
     ADMIN_PASSWORD, VERCEL_READ_ONLY_MESSAGE, is_vercel_runtime, MAX_HISTORY,
 )
 from lib.state import (
-    APP_START_TIME, ADMIN_TOKENS, llm_stats, llm_circuit,
+    APP_START_TIME, ADMIN_TOKENS, persist_admin_tokens, is_valid_admin_token, llm_stats, llm_circuit,
     session_history, query_analytics, get_session_history, save_session_history,
 )
+from routers import usage_voice_router, digital_docs_router, create_batch_test_router
 from lib.logging_setup import logger
 from lib.models import (
     ChatRequest, ChatResponse, SearchRequest, SuggestRequest,
-    SpellCheckRequest, TermRequest, DocumentChatRequest,
+    SpellCheckRequest, TermRequest, DocumentChatRequest, CrossRecommendRequest,
     SemanticSearchRequest, SemanticSearchResponse,
     FacultySearchRequest, VoiceTranscribeRequest,
     FacetRequest, FacetFilterRequest, FacetRefineRequest,
+)
+from lib.doc_parser import parse_document
+from lib.doc_storage import (
+    save_document, save_document_markdown, get_document_meta,
+    get_document_markdown, bind_document_to_session,
+    get_session_active_doc, clear_session_active_doc
+)
+from lib.doc_rag_engine import (
+    chunk_markdown, index_document_chunks, search_document_chunks,
+    build_grounded_rag_prompt
+)
+from lib.cross_recommender import (
+    extract_core_concepts, extract_article_search_profile, recommend_qnu_library_materials
+)
+from lib.digital_library_manager import (
+    DIGITAL_LIB_DIR,
+    list_digital_books,
+    ingest_file,
+    sync_all_digital_books,
+    delete_digital_book,
+    get_digital_book_detail,
+    search_digital_library,
+    should_search_digital_library,
+    build_extractive_digital_answer,
 )
 from lib.llm_client import (
     call_llm, call_llm_async, stream_llm_async, check_backend, record_llm_failure,
@@ -91,6 +116,7 @@ from lib.text_utils import (
     extract_author_candidate, clean_author_candidate, VIETNAMESE_SURNAMES,
     is_generic_book_listing_query, GENERIC_TITLES,
     clean_query_prefixes, normalize_student_slang, check_relevance_gate,
+    sanitize_display_topic, is_topic_grounded_in_results,
 )
 from lib.intent_classifier import classify_intent, detect_greeting, extract_entities
 from lib.usage_logger import get_usage_logger
@@ -778,6 +804,7 @@ def build_catalog_answer(
     is_singular: bool = False,
 ) -> str:
     clean_topic = clean_conversational_query(topic_display or query or '')
+    clean_topic = sanitize_display_topic(clean_topic)
     clean_topic = re.sub(r'^(?:về\s+)?chủ\s+đề\s+', '', clean_topic, flags=re.IGNORECASE).strip()
 
     # Bóc bỏ triệt để tiền tố định lượng / loại sách còn sót lại trong clean_topic
@@ -822,9 +849,13 @@ def build_catalog_answer(
     # Bóc bỏ các từ nối 'của', 'về', 'thuộc' vô nghĩa ở đầu clean_topic
     clean_topic = re.sub(r'^(?:của|cua|về|ve|thuộc|thuoc)\s+', '', clean_topic, flags=re.IGNORECASE).strip()
 
-    # Bỏ qua nếu clean_topic chỉ là đại từ nhân xưng hoặc từ ngữ rác
+    # Bỏ qua nếu clean_topic chỉ là đại từ nhân xưng / chỉ định hoặc từ ngữ rác
     topic_norm = normalize_text(clean_topic).lower().strip()
-    if topic_norm in ("toi", "toii", "minh", "em", "anh", "chi", "ban", "ta", "chung toi", "chung ta", "sach", "tai lieu", "giao trinh"):
+    if topic_norm in (
+        "toi", "toii", "minh", "em", "anh", "chi", "ban", "ta", "chung toi", "chung ta",
+        "sach", "tai lieu", "giao trinh", "luan van", "khoa luan",
+        "nay", "do", "kia", "day", "ay", "tren",
+    ):
         clean_topic = ""
 
     # Khử lặp khi clean_topic quá dài (trên 6 từ / 50 ký tự) -> trích xuất chủ đề cốt lõi
@@ -848,6 +879,10 @@ def build_catalog_answer(
         aliases = [normalize_text(a).strip() for a in get_canonical_major_aliases(major)]
         if m_norm == t_norm or m_norm in t_norm or t_norm in m_norm or t_norm in aliases:
             clean_topic = ""
+
+    clean_topic = sanitize_display_topic(clean_topic)
+    if clean_topic and search_results and not is_topic_grounded_in_results(clean_topic, search_results):
+        clean_topic = ""
 
     if clean_topic:
         clean_topic = clean_topic[0].upper() + clean_topic[1:]
@@ -1066,18 +1101,20 @@ def search_by_identifier(query: str, documents: list) -> list[dict]:
     url_id_match = re.search(r'(?:id=|[&?]id=)(\d+)', q, re.IGNORECASE)
     target_url_id = url_id_match.group(1) if url_id_match else None
 
-    # 3. ItemId / Mã tài liệu
-    item_id_match = re.search(r'(?:itemid|mã tài liệu|ma tai lieu|mã sách|ma sach)\s*[:=]?\s*(\d+)', q, re.IGNORECASE)
-    target_item_id = item_id_match.group(1) if item_id_match else None
+    # 3. Mã ISBN (kiểm tra trước ItemId để tránh 'Mã sách 978-604-...' bị cắt thành ItemId=978)
+    isbn_match = re.search(r'(?:(?:isbn|ibnb)\s*[:=]?\s*)?\b([0-9][0-9Xx\-\s]{8,19}[0-9Xx])\b', q, re.IGNORECASE)
+    clean_digits = re.sub(r'[^0-9Xx]', '', isbn_match.group(1)).upper() if isbn_match else ''
+    target_isbn = clean_digits if len(clean_digits) in (10, 13) else None
 
-    # 4. Mã ĐKCB (Mã xếp giá, vd: VVG01191.0010, VVD.011789...)
+    # 4. ItemId / Mã tài liệu (không khớp tiền tố của mã ISBN có dấu gạch ngang)
+    item_id_match = re.search(r'(?:itemid|mã tài liệu|ma tai lieu|mã sách|ma sach)\s*[:=]?\s*(\d+)(?![\-\dA-Za-z])', q, re.IGNORECASE)
+    target_item_id = item_id_match.group(1) if item_id_match else None
+    if target_isbn and target_item_id and target_isbn.startswith(target_item_id):
+        target_item_id = None
+
+    # 5. Mã ĐKCB (Mã xếp giá, vd: VVG01191.0010, VVD.011789...)
     dkcb_match = re.search(r'\b([A-Z0-9]{2,10}(?:\.[0-9]{3,6})+)\b', q)
     target_dkcb = dkcb_match.group(1) if dkcb_match else None
-
-    # 5. Mã ISBN
-    isbn_match = re.search(r'(?:isbn\s*[:=]?\s*)?([0-9Xx\-]{10,17})', q, re.IGNORECASE)
-    clean_digits = re.sub(r'[^0-9Xx]', '', isbn_match.group(1)) if isbn_match else ''
-    target_isbn = clean_digits if len(clean_digits) in (10, 13) else None
 
     if not (target_url or target_url_id or target_item_id or target_dkcb or target_isbn):
         return []
@@ -1086,11 +1123,16 @@ def search_by_identifier(query: str, documents: list) -> list[dict]:
     for idx, d in enumerate(documents):
         link = d.get('link', '') or ''
         doc_id = str(d.get('doc_id', '') or '')
-        isbn = re.sub(r'[^0-9Xx]', '', str(d.get('isbn', '') or ''))
+        isbn = re.sub(r'[^0-9Xx]', '', str(d.get('isbn', '') or '')).upper()
 
         # Khớp URL đầy đủ
         if target_url and target_url.lower() in link.lower():
             results.append({'doc': d, 'score': 100.0, 'index': idx, 'match_type': 'url'})
+            continue
+
+        # Khớp ISBN (ưu tiên trước ItemId)
+        if target_isbn and isbn and (target_isbn == isbn or target_isbn in isbn):
+            results.append({'doc': d, 'score': 98.0, 'index': idx, 'match_type': 'isbn'})
             continue
 
         # Khớp ID tài liệu số trong link
@@ -1101,11 +1143,6 @@ def search_by_identifier(query: str, documents: list) -> list[dict]:
         # Khớp ItemId
         if target_item_id and target_item_id == doc_id:
             results.append({'doc': d, 'score': 90.0, 'index': idx, 'match_type': 'item_id'})
-            continue
-
-        # Khớp ISBN
-        if target_isbn and target_isbn == isbn:
-            results.append({'doc': d, 'score': 85.0, 'index': idx, 'match_type': 'isbn'})
             continue
 
         # Khớp ĐKCB
@@ -1120,6 +1157,7 @@ def search_by_identifier(query: str, documents: list) -> list[dict]:
                 results.append({'doc': d, 'score': 80.0, 'index': idx, 'match_type': 'dkcb'})
                 continue
 
+    results.sort(key=lambda x: x['score'], reverse=True)
     return results
 
 
@@ -1798,9 +1836,12 @@ def build_source_item(meta_item: dict) -> dict:
 
 
 def _build_extractive_fallback_answer(query: str, search_results: list) -> str:
+    q_disp = (query or "").strip()
+    if len(q_disp) > 160:
+        q_disp = q_disp[:160].rstrip() + "..."
     if not search_results:
-        return f"Hiện chưa tìm thấy tài liệu phù hợp trong thư viện để trả lời câu hỏi: **{query}**."
-    lines = [f"Dưới đây là thông tin trích xuất từ tài liệu thư viện liên quan đến câu hỏi **\"{query}\"**:\n"]
+        return f"Hiện chưa tìm thấy tài liệu phù hợp trong thư viện để trả lời câu hỏi: **{q_disp}**."
+    lines = [f"Dưới đây là thông tin trích xuất từ tài liệu thư viện liên quan đến yêu cầu **\"{q_disp}\"**:\n"]
     has_abstract = False
     for i, r in enumerate(search_results[:3], 1):
         doc = r.get("doc", r)
@@ -2141,7 +2182,7 @@ def find_best_book_match(candidate: str, hits, all_documents):
     return None
 
 def handle_book_attribute_inquiry(query: str, retriever_instance=None):
-    if not query:
+    if not query or len(query.strip()) > 350:
         return None
     r = retriever_instance or retriever
     if not r:
@@ -2453,6 +2494,178 @@ def handle_book_attribute_inquiry(query: str, retriever_instance=None):
     }
 
 
+def _is_long_article_recommendation_query(query: str) -> bool:
+    """Nhận diện trường hợp người dùng dán cả bài báo/đoạn văn dài (>= 450 ký tự) để nhờ gợi ý tài liệu liên quan."""
+    q = (query or "").strip()
+    if len(q) < 450:
+        return False
+    head_tail = normalize_text(f"{q[:240]} {q[-320:]}")
+    has_rec_verb = bool(re.search(
+        r"\b(?:goi\s+y|tim\s+(?:sach|tai\s+lieu)|tra\s+cuu|lien\s+quan|tuong\s+tu|tham\s+khao|de\s+xuat)\b",
+        head_tail,
+    ))
+    has_doc_noun = bool(re.search(
+        r"\b(?:sach|tai\s+lieu|giao\s+trinh|luan\s+van|luan\s+an|bai\s+bao|bai\s+viet|de\s+tai|doan\s+van|noi\s+dung\s+nay)\b",
+        head_tail,
+    ))
+    return has_rec_verb and has_doc_noun
+
+
+async def _build_long_article_recommendation_response(req: ChatRequest, retriever_instance) -> ChatResponse:
+    """Trích xuất khái niệm + tài liệu tham khảo từ bài báo dài, trả lời câu hỏi nội dung (nếu có) và đối chiếu Kho Sách Số + 37.559 mục lục QNU."""
+    profile = extract_article_search_profile(req.query)
+    concepts = profile.get("concepts") or []
+    ref_titles = profile.get("referenced_titles") or []
+    article_title = profile.get("article_title") or ""
+    user_instruction = profile.get("user_instruction") or ""
+
+    # Kiểm tra xem người dùng có kèm yêu cầu tóm tắt / phân tích nội dung bài báo không
+    instr_norm = normalize_text(user_instruction)
+    wants_qa_summary = bool(re.search(
+        r"\b(?:tom\s+tat|phan\s+tich|phuong\s+phap|ket\s+qua|ket\s+luan|giai\s+thich|noi\s+dung\s+chinh|y\s+chinh|neu\s+ro)\b",
+        instr_norm,
+    ))
+    qa_section = ""
+    if wants_qa_summary and llm_circuit.get("state") != "open":
+        compact_body = req.query[:3000]
+        qa_prompt = (
+            f"Bạn là trợ lý học thuật Thư viện QNU. Hãy trả lời ngắn gọn, chính xác câu hỏi sau CHỈ dựa trên đoạn bài viết được cung cấp.\n\n"
+            f"Yêu cầu: {user_instruction}\n\n"
+            f"Nội dung bài viết:\n{compact_body}\n\n"
+            f"Trả lời bằng tiếng Việt rõ ràng, súc tích theo gạch đầu dòng."
+        )
+        try:
+            qa_ans = await asyncio.wait_for(
+                call_llm_async([{"role": "user", "content": qa_prompt}], temperature=0.1),
+                timeout=18.0,
+            )
+            if qa_ans and len(qa_ans.strip()) > 15:
+                qa_section = f"**Phân tích / Tóm tắt theo nội dung bài viết:**\n\n{qa_ans.strip()}\n\n---\n\n"
+        except Exception as _qa_err:
+            logger.warning("Long article Q&A summary failed (%s); returning recommendations only", _qa_err)
+
+    # 1. Tìm trong Kho Tài liệu Số Toàn văn (PDF/EPUB/DOCX đã bóc tách)
+    digi_by_id = {}
+    digi_queries = ref_titles[:5] + concepts[:4]
+    if not digi_queries and article_title:
+        digi_queries = [article_title]
+    for dq in digi_queries:
+        for hit in search_digital_library(dq, top_k=3):
+            did = hit.get("doc_id")
+            if not did:
+                continue
+            prev = digi_by_id.get(did)
+            if prev is None or hit.get("score", 0) > prev.get("score", 0):
+                digi_by_id[did] = hit
+    digi_hits = sorted(digi_by_id.values(), key=lambda x: x.get("score", 0), reverse=True)[:5]
+
+    digi_sources = []
+    for dc in digi_hits:
+        digi_sources.append({
+            "doc_id": dc.get("doc_id"),
+            "title": dc.get("doc_title", "Tài liệu số"),
+            "author": dc.get("author", "Thư viện QNU"),
+            "format": "Tài liệu số",
+            "location": f"Kho Sách số Toàn văn (Trang {dc.get('page', 1)})",
+            "year": "",
+            "copies": 1,
+            "is_digital_library": True,
+        })
+
+    # 2. Tìm trực tiếp theo Tài liệu tham khảo & các khái niệm trong 37.559 mục lục OPAC
+    cat_queries = concepts[:5] + ref_titles[:4]
+    if not cat_queries and article_title:
+        cat_queries = [article_title]
+    recs = recommend_qnu_library_materials(cat_queries, retriever=retriever_instance, top_k_per_type=4)
+
+    # Bổ sung kết quả khớp trực tiếp tên tài liệu tham khảo nếu chưa có trong recs
+    seen_titles = {normalize_text(d.get("title", "")) for d in recs.get("all_sources", [])}
+    extra_refs = []
+    for rt in ref_titles[:5]:
+        for h in retriever_instance.bm25.search(rt, top_k=3):
+            doc = h.get("doc", {})
+            t_norm = normalize_text(doc.get("title", ""))
+            if h.get("score", 0) >= 6.0 and t_norm and t_norm not in seen_titles:
+                seen_titles.add(t_norm)
+                extra_refs.append(doc)
+                break
+
+    textbooks = recs.get("textbooks", [])
+    theses = recs.get("theses", [])
+    references = (extra_refs + recs.get("references", []))[:5]
+
+    all_sources = digi_sources + [build_source_item({"metadata": d}) for d in (textbooks + theses + references)]
+
+    concept_str = ", ".join(f"**{c}**" for c in concepts[:5]) if concepts else "nội dung nghiên cứu của bài viết"
+    title_intro = f" **\"{article_title[:140]}\"**" if article_title else ""
+
+    lines = [
+        qa_section,
+        f"Dựa trên nội dung bài viết{title_intro}, hệ thống trích xuất các chủ đề cốt lõi: {concept_str}.",
+    ]
+    if digi_sources:
+        lines.append("\n\n**1. Tài liệu số toàn văn liên quan trong Kho Sách số QNU:**")
+        for idx, b in enumerate(digi_sources, 1):
+            lines.append(
+                f"\n- {idx}. **{b['title']}** — Tác giả: {b['author']} (`{b['location']}`)"
+            )
+    if textbooks:
+        lines.append("\n\n**2. Giáo trình & Tài liệu học tập trong Thư viện QNU:**")
+        for idx, b in enumerate(textbooks[:4], 1):
+            lines.append(
+                f"\n- {idx}. **{b.get('title')}** ({b.get('author') or 'N/A'}, {b.get('year') or 'N/A'}) — `{b.get('location') or 'Kho Thư viện'}`"
+            )
+    if theses:
+        lines.append("\n\n**3. Luận văn & Đề tài nghiên cứu cùng hướng:**")
+        for idx, b in enumerate(theses[:4], 1):
+            lines.append(
+                f"\n- {idx}. **{b.get('title')}** ({b.get('author') or 'N/A'}) — `{b.get('location') or 'Phòng Luận văn'}`"
+            )
+    if references:
+        lines.append("\n\n**4. Sách tham khảo & Tài liệu trích dẫn phù hợp:**")
+        for idx, b in enumerate(references[:4], 1):
+            lines.append(
+                f"\n- {idx}. **{b.get('title')}** ({b.get('author') or 'N/A'}, {b.get('year') or 'N/A'}) — `{b.get('location') or 'Kho Sách'}`"
+            )
+
+    if not all_sources:
+        lines.append(
+            "\n\nHiện kho mục lục chưa tìm thấy tài liệu trùng khớp trực tiếp; bạn hãy thử tìm theo từng từ khóa chuyên ngành ngắn gọn hơn nhé!"
+        )
+    else:
+        lines.append("\n\nBạn có thể nhấn vào từng tài liệu bên dưới để xem vị trí kệ sách và thông tin chi tiết nhé!")
+
+    answer_text = "".join(lines)
+    hist = get_session_history(req.session_id)
+    hist.append({
+        "query": req.query[:200],
+        "answer": answer_text,
+        "search_query": profile.get("search_query", ""),
+        "topic": concepts[0] if concepts else article_title[:80],
+        "source_count": len(all_sources),
+        "shown_titles": [s.get("title", "") for s in all_sources[:20]],
+        "sources": all_sources[:10],
+    })
+    save_session_history(req.session_id, hist)
+    _record_query_analytics(req.query[:200], len(all_sources))
+
+    follow_ups = []
+    if concepts:
+        follow_ups.append({"label": f"🔍 Tìm thêm sách về {concepts[0]}", "query": f"tìm sách về {concepts[0]}"})
+    if len(concepts) > 1:
+        follow_ups.append({"label": f"📚 Giáo trình {concepts[1]}", "query": f"tìm giáo trình {concepts[1]}"})
+    follow_ups.append({"label": "📖 Quy định mượn tài liệu", "query": "quy định mượn trả tài liệu"})
+
+    return ChatResponse(
+        answer=answer_text,
+        sources=all_sources,
+        total_sources=len(all_sources),
+        total_found=len(all_sources),
+        current_document=all_sources[0] if all_sources else None,
+        follow_up_suggestions=follow_ups[:3],
+    )
+
+
 def handle_library_policy_inquiry(query: str):
     if not query:
         return None
@@ -2520,6 +2733,103 @@ async def chat(req: ChatRequest, fast_request: Request = None):
                     {"label": "Quy định mượn sách", "query": "quy định mượn sách"}
                 ]
             )
+
+        # ── In-Document Q&A Routing (Khi phiên chat đang gắn Active Document) ──
+        _target_doc_id = req.active_doc_id
+        if not _target_doc_id and req.session_id:
+            _sess_info = get_session_active_doc(req.session_id)
+            if _sess_info:
+                _target_doc_id = _sess_info.get("doc_id")
+
+        if _target_doc_id:
+            # 1. Kiểm tra yêu cầu gợi ý chéo (Cross-Catalog Recommendation) từ tài liệu đang mở
+            _is_cross_rec = bool(
+                re.search(r'\b(?:lien\s+quan|goi\s+y\s+sach|sach\s+tuong\s+tu)\b', q_norm_raw)
+                and re.search(r'\b(?:sach|tai\s+lieu|giao\s+trinh|luan\s+van|bai\s+viet|de\s+tai)\b', q_norm_raw)
+            )
+            if _is_cross_rec:
+                _doc_meta = get_document_meta(_target_doc_id) or {}
+                _md_text = get_document_markdown(_target_doc_id) or ""
+                _title = _doc_meta.get("title") or _doc_meta.get("original_filename") or "Tài liệu đang mở"
+                _concepts = extract_core_concepts(_md_text, title=_title)
+                _recs = recommend_qnu_library_materials(_concepts, retriever=retriever, top_k_per_type=3)
+
+                _all_recs = _recs.get("textbooks", []) + _recs.get("theses", []) + _recs.get("references", [])
+                _src_items = [build_source_item(d) for d in _all_recs]
+                _concept_str = ", ".join(f"**{c}**" for c in _concepts[:5]) if _concepts else "các chủ đề chính"
+
+                _ans_lines = [
+                    f"Dựa trên nội dung tài liệu **\"{_title}\"**, hệ thống trích xuất các chủ đề nghiên cứu: {_concept_str}.",
+                    "\n\n- Thư viện QNU gợi ý các tài liệu liên quan hiện có trong kho:",
+                ]
+                if _recs.get("textbooks"):
+                    _ans_lines.append("\n\n- **Giáo trình / Tài liệu học tập:**")
+                    for b in _recs["textbooks"][:3]:
+                        _ans_lines.append(f"\n  • **{b.get('title')}** ({b.get('author') or 'N/A'}, {b.get('year') or 'N/A'}) - `{b.get('location') or 'Kho Thư viện'}`")
+                if _recs.get("theses"):
+                    _ans_lines.append("\n\n- **Luận văn / Đề tài nghiên cứu:**")
+                    for b in _recs["theses"][:3]:
+                        _ans_lines.append(f"\n  • **{b.get('title')}** ({b.get('author') or 'N/A'}) - `{b.get('location') or 'Phòng Luận văn'}`")
+                if _recs.get("references"):
+                    _ans_lines.append("\n\n- **Sách tham khảo / Chuyên khảo:**")
+                    for b in _recs["references"][:3]:
+                        _ans_lines.append(f"\n  • **{b.get('title')}** ({b.get('author') or 'N/A'}, {b.get('year') or 'N/A'}) - `{b.get('location') or 'Kho Sách'}`")
+
+                return ChatResponse(
+                    answer="".join(_ans_lines),
+                    sources=_src_items,
+                    total_sources=len(_src_items),
+                    total_found=len(_src_items),
+                    follow_up_suggestions=[
+                        {"label": "📑 Tóm tắt nội dung tài liệu", "query": "tóm tắt nội dung tài liệu này"},
+                        {"label": "🔍 Tìm hiểu sâu khái niệm chính", "query": f"giải thích chi tiết về {_concepts[0] if _concepts else 'chủ đề này'}"}
+                    ]
+                )
+
+            _is_explicit_lib = bool(
+                re.search(r'\b(?:thu\s+vien|qnu|phong\s+doc|kho\s+sach|quy\s+dinh|noi\s+quy|gio\s+mo\s+cua|thoi\s+gian\s+phuc\s+vu|lam\s+the)\b', q_norm_raw)
+                or re.search(r'\b(?:tim|tra\s+cuu)\s+(?:sach|giao\s+trinh|luan\s+van)\s+(?:cua|tai|trong)?\s*(?:thu\s+vien|qnu|truong)\b', q_norm_raw)
+            )
+            if not _is_explicit_lib:
+                _doc_chunks = search_document_chunks(_target_doc_id, req.query, top_k=4)
+                _doc_meta = get_document_meta(_target_doc_id) or {}
+                if _doc_chunks:
+                    _rag_prompt = build_grounded_rag_prompt(req.query, _doc_chunks, _doc_meta)
+                    try:
+                        _llm_ans = await asyncio.wait_for(
+                            call_llm_async([{"role": "user", "content": _rag_prompt}]),
+                            timeout=45.0
+                        )
+                        if _llm_ans and len(_llm_ans.strip()) > 10:
+                            _doc_title = _doc_meta.get("title") or _doc_meta.get("original_filename") or "Tài liệu đính kèm"
+                            _doc_src = {
+                                "doc_id": _target_doc_id,
+                                "title": _doc_title,
+                                "author": _doc_meta.get("author") or "",
+                                "format": _doc_meta.get("format", "PDF").upper(),
+                                "location": f"Tài liệu tải lên ({_doc_meta.get('total_pages', len(_doc_chunks))} trang)",
+                                "year": "",
+                                "is_uploaded": True
+                            }
+                            _follow_ups = [
+                                {"label": "🔍 Tìm sách liên quan tại Thư viện QNU", "query": f"tìm sách liên quan đến bài viết {_doc_title}"},
+                                {"label": "📑 Xem mục lục tài liệu", "query": "mục lục của tài liệu này gồm những phần nào?"},
+                                {"label": "📚 Tóm tắt nội dung chính", "query": "tóm tắt nội dung chính của tài liệu này"}
+                            ]
+                            return ChatResponse(
+                                answer=_llm_ans,
+                                sources=[_doc_src],
+                                total_sources=1,
+                                total_found=1,
+                                current_document=_doc_src,
+                                follow_up_suggestions=_follow_ups
+                            )
+                    except Exception as e:
+                        logger.warning("Gọi LLM RAG thất bại, tiếp tục luồng catalog: %s", e)
+
+        if _is_long_article_recommendation_query(req.query):
+            return await _build_long_article_recommendation_response(req, retriever)
+
         intent = classify_intent(req.query)
         logger.info("Intent: %s for query: %s", intent, req.query)
 
@@ -3281,6 +3591,36 @@ Hãy thực hiện yêu cầu của người dùng một cách chính xác, logi
                 follow_up_suggestions=f_ups,
             )
 
+        # ── Price-based Book Search (Giá chính xác, khoảng giá, dưới/trên, đắt/rẻ nhất, sách tặng, USD...) ──
+        from lib.price_resolver import handle_price_inquiry
+        price_res = handle_price_inquiry(req.query, retriever.bm25.documents, retriever=retriever, build_source_item_fn=build_source_item)
+        if price_res is not None:
+            ans = price_res["answer"]
+            f_ups = price_res.get("follow_up_suggestions", [])
+            srcs = price_res.get("sources", [])
+            total_f = price_res.get("total_found", len(srcs))
+            curr_doc = srcs[0] if srcs else None
+            hist = get_session_history(req.session_id)
+            hist.append({
+                "query": req.query,
+                "answer": ans,
+                "search_query": req.query,
+                "topic": "",
+                "source_count": len(srcs),
+                "shown_titles": [s.get("title", "") for s in srcs[:10]],
+                "sources": srcs[:10],
+            })
+            save_session_history(req.session_id, hist)
+            _record_query_analytics(req.query, total_f)
+            return ChatResponse(
+                answer=ans,
+                sources=srcs,
+                total_sources=len(srcs),
+                total_found=total_f,
+                current_document=curr_doc,
+                follow_up_suggestions=f_ups,
+            )
+
         # ── Document Types Overview / Statistical queries ──
         if detect_document_types_overview_query(req.query):
             overview_answer = build_document_types_overview_answer(retriever.bm25.documents)
@@ -3483,6 +3823,100 @@ Hãy thực hiện yêu cầu của người dùng một cách chính xác, logi
         request_content = detect_content_request(req.query)
         is_list_request = detect_list_request(req.query)
         catalog_mode = is_list_request or bool(_is_pure_yr) or (not request_content and intent != "unknown") or bool(_study_major_now and not request_content) or bool(_detected_doc_type and not request_content)
+
+        # ── Digital Library Full-Text Knowledge Base RAG ──
+        # Tự động trả lời chuyên sâu từ kho sách số toàn văn nếu có đoạn trích khớp cao
+        _has_content_signal = bool(re.search(r'\b(?:moi\s+quan\s+he|quan\s+diem|dinh\s+nghia|khai\s+niem|noi\s+dung|nhu\s+the\s+nao|la\s+gi|nguyen\s+tac|phuong\s+phap|giai\s+phap|tai\s+sao|theo\s+tac\s+gia|y\s+nghia|dac\s+diem|vai\s+tro|muc\s+tieu)\b', q_norm_raw))
+        _is_author_q = bool(re.search(r'\b(?:tac\s+gia|sach\s+cua|viet\s+boi)\b', q_norm_raw)) and not _has_content_signal
+        _is_search_intent = bool(re.search(r'\b(?:tim|tra\s+cuu|danh\s+sach|cac\s+sach|co\s+sach|sach\s+ve|bo\s+sach|bao\s+nhieu\s+tap|thieu\s+tap|con\s+khong|con\s+bao\s+nhieu)\b', q_norm_raw))
+        _is_pure_catalog = bool(
+            _is_search_intent or is_list_request or _study_major_now or _year_filter_now or _detected_doc_type or _title_kw_now or _is_author_q
+            or re.search(r'\b(?:o\s+dau|phong\s+nao|ke\s+nao|ma\s+so|ma\s+xep\s+gia|con\s+khong|con\s+bao\s+nhieu\s+cuon)\b', q_norm_raw)
+            or re.search(r'\b(?:nam\s+\d{4}|xuat\s+ban\s+nam|xb\s+\d{4})\b', q_norm_raw)
+        )
+        if not _is_pure_catalog and not detect_greeting(req.query) and should_search_digital_library(req.query):
+            _digi_chunks = search_digital_library(req.query, top_k=4)
+            if _digi_chunks and _digi_chunks[0].get("score", 0) >= 6.0:
+                _top_chunk = _digi_chunks[0]
+                _top_title = _top_chunk.get("doc_title", "Tài liệu số")
+                _top_author = _top_chunk.get("author", "Thư viện QNU")
+
+                def _make_digi_sources(chunks_list):
+                    seen_docs = set()
+                    out = []
+                    for dc in chunks_list:
+                        did = dc.get("doc_id")
+                        if did not in seen_docs:
+                            seen_docs.add(did)
+                            raw_fn = dc.get("filename", "")
+                            fmt = Path(raw_fn).suffix.lstrip(".").upper() if raw_fn else "PDF"
+                            clean_title = str(dc.get("doc_title", "Tài liệu số")).strip().strip("*").strip()
+                            out.append({
+                                "doc_id": did,
+                                "title": clean_title or "Tài liệu số",
+                                "author": dc.get("author", "Thư viện QNU"),
+                                "format": fmt,
+                                "file_name": raw_fn,
+                                "page": int(dc.get("page", 1) or 1),
+                                "location": f"Trang {dc.get('page', 1)}",
+                                "year": "",
+                                "copies": 1,
+                                "is_digital_library": True,
+                            })
+                    return out
+
+                _llm_ans = ""
+                if llm_circuit.get("state") != "open":
+                    _rag_prompt = build_grounded_rag_prompt(req.query, _digi_chunks, {
+                        "title": _top_title,
+                        "author": _top_author
+                    })
+                    try:
+                        _llm_ans = await asyncio.wait_for(
+                            call_llm_async([{"role": "user", "content": _rag_prompt}]),
+                            timeout=18.0
+                        )
+                    except Exception as _err:
+                        logger.warning("Digital Library RAG LLM fallback (%s): %s", type(_err).__name__, _err)
+                        _llm_ans = ""
+
+                if _llm_ans and len(_llm_ans.strip()) > 15:
+                    _ans_norm_digi = normalize_text(_llm_ans)
+                    _digi_no_info_cues = (
+                        "khong chua bat ky thong tin nao",
+                        "khong cung cap thong tin",
+                        "khong de cap den",
+                        "chua de cap den",
+                        "khong co thong tin nay",
+                        "tai lieu nay khong de cap",
+                        "tai lieu khong de cap",
+                        "tai lieu hien co khong de cap",
+                        "khong tim thay thong tin",
+                    )
+                    if any(cue in _ans_norm_digi for cue in _digi_no_info_cues):
+                        logger.info("Digital Library RAG returned no-info for %r -> skipping PDF source", req.query[:80])
+                    else:
+                        _digi_sources = _make_digi_sources(_digi_chunks)
+                        return ChatResponse(
+                            answer=_llm_ans,
+                            sources=_digi_sources,
+                            total_sources=len(_digi_sources),
+                            total_found=len(_digi_sources),
+                            current_document=_digi_sources[0] if _digi_sources else None,
+                            follow_up_suggestions=[]
+                        )
+                elif _top_chunk.get("score", 0) >= 8.0:
+                    _ext_ans = build_extractive_digital_answer(req.query, _digi_chunks)
+                    if _ext_ans:
+                        _digi_sources = _make_digi_sources(_digi_chunks)
+                        return ChatResponse(
+                            answer=_ext_ans,
+                            sources=_digi_sources,
+                            total_sources=len(_digi_sources),
+                            total_found=len(_digi_sources),
+                            current_document=_digi_sources[0] if _digi_sources else None,
+                            follow_up_suggestions=[]
+                        )
 
         if detect_greeting(req.query):
             greeting_answer = (
@@ -4024,6 +4458,8 @@ Hãy thực hiện yêu cầu của người dùng một cách chính xác, logi
         related_pdf_infos = []
 
         _relevance_gate = False
+        _clean_cur_topic = ""
+        _disp_topic = ""
         if catalog_mode:
             _refine_topic = clean_conversational_query(hist[-1].get("query", "")) if (_is_refine_now and hist) else ""
             _clean_cur_topic = clean_conversational_query(req.query)
@@ -4093,13 +4529,18 @@ Hãy thực hiện yêu cầu của người dùng một cách chính xác, logi
                 search_results = []
             else:
                 chain_func_async, _ = build_general_chain_async()
+                _llm_q = req.query
+                _llm_ctx = context
+                if len(_llm_q) > 2500:
+                    _llm_q = _llm_q[:1800].rstrip() + "\n...\n" + _llm_q[-500:].lstrip()
+                    _llm_ctx, _ = format_docs_with_metadata(search_results[:6])
                 try:
                     answer = await asyncio.wait_for(
-                        chain_func_async(context=context, question=req.query, history=hist),
-                        timeout=12.0
+                        chain_func_async(context=_llm_ctx, question=_llm_q, history=hist),
+                        timeout=45.0
                     )
                 except Exception as _llm_err:
-                    logger.warning("LLM call failed or timed out (%s); using extractive fallback", _llm_err)
+                    logger.warning("LLM call failed or timed out (%s: %s); using extractive fallback", type(_llm_err).__name__, _llm_err)
                     answer = _build_extractive_fallback_answer(req.query, search_results)
 
         # PDF fallback disabled
@@ -4160,7 +4601,7 @@ Hãy thực hiện yêu cầu của người dùng một cách chính xác, logi
         hist.append(entry)
         save_session_history(req.session_id, hist)
         # Đồng bộ Dialogue State Tracking (DST)
-        dst_state.primary_topic = topic or clean_topic or dst_state.primary_topic
+        dst_state.primary_topic = topic or _clean_cur_topic or dst_state.primary_topic
         dst_state.set_working_set(sources)
         dst_state.major = getattr(req, "major", None) or _study_major_now or dst_state.major
         dst_state.last_query = req.query
@@ -4168,7 +4609,7 @@ Hãy thực hiện yêu cầu của người dùng một cách chính xác, logi
         save_dialogue_state(req.session_id, dst_state)
 
         total_found = total_found if total_found > 0 else len(sources)
-        # has_pdf_sources disabled
+        # has_pdf_sources disabled 
         follow_ups = build_follow_up_suggestions(query=req.query, sources=sources, answer=answer, catalog_mode=catalog_mode, has_pdf_sources=False, session_id=req.session_id)
 
         # Hỗ trợ tùy chọn 2 chiều (Disambiguation): Nếu câu hỏi tìm sách có từ khóa quy định/quy chế/nội quy, bổ sung nút xem Quy chế Thư viện
@@ -4251,24 +4692,49 @@ async def chat_stream(req: ChatRequest, fast_request: Request = None):
             _user_agent = fast_request.headers.get("user-agent", "") or ""
 
         try:
+            if _is_long_article_recommendation_query(req.query):
+                response = await chat(req, fast_request=fast_request)
+                payload = response.model_dump() if hasattr(response, "model_dump") else response.dict()
+
+                yield _sse_event({"type": "sources", "sources": payload.get("sources", [])})
+                yield _sse_event({"type": "total_found", "total_found": payload.get("total_found", 0)})
+
+                answer = payload.get("answer", "")
+                for chunk in _stream_chunks(answer, size=40):
+                    yield _sse_event({"type": "chunk", "text": chunk + " "})
+                    await asyncio.sleep(0.005)
+
+                yield _sse_event({"type": "follow_ups", "follow_up_suggestions": payload.get("follow_up_suggestions", [])})
+                yield _sse_event({"type": "done"})
+                return
+
+            _is_long_text = len(req.query.strip()) > 450
             intent = classify_intent(req.query)
             request_content = detect_content_request(req.query)
-            is_list_request = detect_list_request(req.query)
-            _rec_pref = detect_recency_preference(req.query)
-            _old_pref = detect_oldest_preference(req.query)
-            _yr_pref, _ = detect_year_constraint(req.query)
-            _dt_pref = detect_doc_type_from_query(req.query)
-            _maj_pref = resolve_canonical_major_from_query(req.query)
-            _refine_pref = is_follow_up_refinement(req.query) or is_follow_up_filter(req.query)
+            is_list_request = False if _is_long_text else detect_list_request(req.query)
+            _rec_pref = False if _is_long_text else detect_recency_preference(req.query)
+            _old_pref = False if _is_long_text else detect_oldest_preference(req.query)
+            _yr_pref, _ = (None, None) if _is_long_text else detect_year_constraint(req.query)
+            _dt_pref = None if _is_long_text else detect_doc_type_from_query(req.query)
+            _maj_pref = None if _is_long_text else resolve_canonical_major_from_query(req.query)
+            _refine_pref = False if _is_long_text else (is_follow_up_refinement(req.query) or is_follow_up_filter(req.query))
             _has_catalog_signal = bool(_rec_pref or _old_pref or _yr_pref or _dt_pref or _maj_pref or _refine_pref)
             if intent == "unknown" and _has_catalog_signal:
                 intent = "catalog"
 
-            catalog_mode = is_list_request or (not request_content and intent != "unknown") or _has_catalog_signal
+            catalog_mode = False if _is_long_text else (is_list_request or (not request_content and intent != "unknown") or _has_catalog_signal)
 
             # In catalog, book attribute inquiries, library policy, or chitchat (without LLM), chat() is instant (<20ms)
             _book_attr_hit = handle_book_attribute_inquiry(req.query, retriever)
-            if _book_attr_hit is not None or handle_library_policy_inquiry(req.query) is not None or catalog_mode or intent in ("chitchat", "live_info", "clarify") or detect_document_types_overview_query(req.query) or bool(search_by_identifier(req.query, retriever.bm25.documents)):
+            _has_active_doc = bool(req.active_doc_id or (req.session_id and get_session_active_doc(req.session_id)))
+            _has_digi_hit = False
+            if not catalog_mode and not _has_active_doc:
+                _chk = search_digital_library(req.query, top_k=1)
+                if _chk and _chk[0].get("score", 0) >= 6.0:
+                    _has_digi_hit = True
+
+            from lib.price_resolver import parse_price_query
+            if _has_digi_hit or _has_active_doc or _book_attr_hit is not None or handle_library_policy_inquiry(req.query) is not None or parse_price_query(req.query) is not None or catalog_mode or intent in ("chitchat", "live_info", "clarify") or detect_document_types_overview_query(req.query) or bool(search_by_identifier(req.query, retriever.bm25.documents)):
                 response = await chat(req, fast_request=fast_request)
                 payload = response.model_dump() if hasattr(response, "model_dump") else response.dict()
 
@@ -4286,15 +4752,20 @@ async def chat_stream(req: ChatRequest, fast_request: Request = None):
 
             # ── TRUE LLM STREAMING for Content QA ──
             hist = get_session_history(req.session_id)
-            search_query = resolve_search_query(req.query, hist, catalog_mode=False)
+            search_query = (
+                extract_article_search_profile(req.query).get("search_query") or req.query[:200]
+                if _is_long_text
+                else resolve_search_query(req.query, hist, catalog_mode=False)
+            )
             bm25_results = retriever.search_by_query(search_query, top_k=25)
             # Tối ưu prompt LLM: chỉ đưa 8 tài liệu sát nhất vào context để giảm độ trễ prefill từ 12s xuống <3s
             context, doc_metadata_list = format_docs_with_metadata(bm25_results[:8])
 
             _top_score = bm25_results[0].get('score', 0) if bm25_results else 0
             if not bm25_results or _top_score < 1.0:
+                _q_short = req.query[:160].rstrip() + ("..." if len(req.query) > 160 else "")
                 answer = (
-                    f"Mình chưa tìm thấy tài liệu nào liên quan đến **\"{req.query}\"** trong thư viện. 🤔\n\n"
+                    f"Mình chưa tìm thấy tài liệu nào liên quan đến **\"{_q_short}\"** trong thư viện. 🤔\n\n"
                     f"Bạn có thể thử:\n"
                     f"• **Từ khóa khác** hoặc diễn đạt lại câu hỏi\n"
                     f"• **Tìm theo tên sách**, **tác giả**, hoặc **chủ đề** cụ thể hơn\n\n"
@@ -4320,8 +4791,12 @@ async def chat_stream(req: ChatRequest, fast_request: Request = None):
                     seen.add(source_id)
                     sources.append(build_source_item(meta))
 
+            _llm_q_stream = req.query
+            if len(_llm_q_stream) > 2500:
+                _llm_q_stream = _llm_q_stream[:1800].rstrip() + "\n...\n" + _llm_q_stream[-500:].lstrip()
+                context, _ = format_docs_with_metadata(bm25_results[:6])
             # Stream LLM tokens live from OpenRouter
-            messages = prepare_rag_messages(context=context, question=req.query, history=hist)
+            messages = prepare_rag_messages(context=context, question=_llm_q_stream, history=hist)
             full_answer = ""
             try:
                 async for token in stream_llm_async(messages, temperature=0.1):
@@ -4567,56 +5042,7 @@ async def search_by_faculty(req: FacultySearchRequest):
 # Usage / Analytics endpoints
 # ═══════════════════════════════════════════════════════════════
 
-@app.get("/api/usage/analytics")
-def usage_analytics(date_from: str = "", date_to: str = ""):
-    """Public analytics page. Returns aggregated stats from usage logs.
-    Optional query params: date_from, date_to (YYYY-MM-DD)."""
-    try:
-        return get_usage_logger().compute_analytics(date_from=date_from, date_to=date_to)
-    except Exception as e:
-        return JSONResponse(status_code=500, content={"error": str(e)})
-
-@app.get("/api/usage/recent")
-def usage_recent(n: int = 20):
-    """Return recent usage entries."""
-    try:
-        return {"entries": get_usage_logger().get_recent(n)}
-    except Exception as e:
-        return JSONResponse(status_code=500, content={"error": str(e)})
-
-@app.get("/api/usage/stats")
-def usage_stats():
-    """Quick usage stats (from in-memory counters)."""
-    try:
-        return get_usage_logger().get_stats()
-    except Exception as e:
-        return JSONResponse(status_code=500, content={"error": str(e)})
-
-@app.post("/api/voice/transcribe")
-async def transcribe_voice(audio: UploadFile = File(...), language: str = Form("vi")):
-    try:
-        from lib.voice_input import save_uploaded_audio, transcribe_audio, cleanup_audio, is_available
-    except ImportError:
-        raise HTTPException(503, "Voice input chưa được cài.")
-    if not is_available():
-        raise HTTPException(503, "Whisper model chưa load xong.")
-    suffix = Path(audio.filename or "voice.webm").suffix or ".webm"
-    audio_bytes = await audio.read()
-    if not audio_bytes:
-        raise HTTPException(400, "File audio rỗng")
-    tmp_path = save_uploaded_audio(audio_bytes, suffix=suffix)
-    try:
-        return transcribe_audio(tmp_path, language=language)
-    finally:
-        cleanup_audio(tmp_path)
-
-@app.get("/api/voice/status")
-async def voice_status():
-    try:
-        from lib.voice_input import is_available
-        return {"available": is_available(), "lang": os.getenv("WHISPER_LANG", "vi")}
-    except ImportError:
-        return {"available": False, "error": "voice_input module not found"}
+# Usage analytics & voice routes moved to routers/usage_voice_router.py
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -4629,23 +5055,26 @@ async def admin_login(data: dict):
     if password != ADMIN_PASSWORD: raise HTTPException(401, "Mật khẩu không đúng")
     token = secrets.token_hex(32)
     ADMIN_TOKENS.add(token)
+    persist_admin_tokens(added_token=token)
     return {"token": token, "status": "ok"}
 
 @app.post("/api/admin/logout")
 async def admin_logout(data: dict):
-    ADMIN_TOKENS.discard(data.get("token", ""))
+    token = data.get("token", "")
+    ADMIN_TOKENS.discard(token)
+    persist_admin_tokens(removed_token=token)
     return {"status": "ok"}
 
 @app.post("/api/admin/dashboard")
 async def admin_dashboard(data: dict = Body(...)):
-    if data.get("token", "") not in ADMIN_TOKENS:
+    if not is_valid_admin_token(data.get("token", "")):
         raise HTTPException(401, "Token không hợp lệ")
     return _dashboard_payload()
 
 @app.post("/api/admin/upload")
 async def admin_upload(token: str = Form(...), file: UploadFile = File(...)):
     if is_vercel_runtime(): raise HTTPException(405, VERCEL_READ_ONLY_MESSAGE)
-    if token not in ADMIN_TOKENS: raise HTTPException(401, "Token không hợp lệ")
+    if not is_valid_admin_token(token): raise HTTPException(401, "Token không hợp lệ")
     # PDF upload disabled — only Excel uploads supported via /api/admin/upload-data
     raise HTTPException(400, "Upload PDF đã bị tắt. Chỉ hỗ trợ upload dữ liệu Excel qua /api/admin/upload-data")
 
@@ -4653,7 +5082,7 @@ async def admin_upload(token: str = Form(...), file: UploadFile = File(...)):
 async def admin_upload_data(token: str = Form(...), file: UploadFile = File(...)):
     """Upload file Excel dữ liệu catalog. Tự động reload nếu dữ liệu khác, skip nếu giống."""
     if is_vercel_runtime(): raise HTTPException(405, VERCEL_READ_ONLY_MESSAGE)
-    if token not in ADMIN_TOKENS: raise HTTPException(401, "Token không hợp lệ")
+    if not is_valid_admin_token(token): raise HTTPException(401, "Token không hợp lệ")
     if not file.filename.lower().endswith((".xlsx", ".xls")):
         raise HTTPException(400, "Chỉ chấp nhận file Excel (.xlsx / .xls)")
     contents = await file.read()
@@ -4753,7 +5182,7 @@ async def admin_delete_pdf(pdf_id: str, data: dict = Body(...)):
 async def admin_delete_file(data: dict = Body(...)):
     """Xóa file Excel trong thư mục Data/ và reload lại dữ liệu."""
     if is_vercel_runtime(): raise HTTPException(405, VERCEL_READ_ONLY_MESSAGE)
-    if data.get("token", "") not in ADMIN_TOKENS:
+    if not is_valid_admin_token(data.get("token", "")):
         raise HTTPException(401, "Token không hợp lệ")
     file_name = data.get("file_name", "")
     if not file_name:
@@ -4798,7 +5227,95 @@ async def admin_delete_file(data: dict = Body(...)):
         "message": f"Đã xóa {file_name} và reload dữ liệu thành công!",
     }
 
-# PDF chat disabled
-@app.post("/chat/with-document")
-async def chat_with_document(req: DocumentChatRequest):
-    raise HTTPException(404, "Chat với PDF đã bị tắt.")
+# ── Document Upload, Management & Cross-Catalog Recommendation API ──
+
+@app.post("/api/documents/upload")
+async def upload_document(
+    file: UploadFile = File(...),
+    session_id: str = Form("default")
+):
+    try:
+        content = await file.read()
+        filename = file.filename or "uploaded_doc.pdf"
+        
+        # 1. Lưu file CAS (chống trùng lặp theo SHA-256)
+        saved = save_document(content, filename)
+        doc_id = saved["doc_id"]
+        
+        # 2. Bóc tách sang Markdown nếu là file mới hoặc chưa có bản Markdown
+        meta = saved.get("metadata", {})
+        if saved.get("is_new") or not get_document_markdown(doc_id):
+            parsed = parse_document(content, filename)
+            save_document_markdown(doc_id, parsed["markdown"], parsed)
+            meta.update(parsed)
+            # Lập chỉ mục Qdrant
+            chunks = chunk_markdown(parsed["markdown"], doc_id)
+            index_document_chunks(doc_id, chunks)
+        else:
+            meta = get_document_meta(doc_id) or meta
+
+        # 3. Gắn vào session
+        bind_document_to_session(session_id, doc_id, meta)
+        
+        return {
+            "status": "success",
+            "doc_id": doc_id,
+            "filename": filename,
+            "title": meta.get("title") or filename,
+            "author": meta.get("author", ""),
+            "total_pages": meta.get("total_pages", 1),
+            "toc": meta.get("toc", []),
+            "format": meta.get("format", "pdf"),
+            "message": f"Tải lên và xử lý tài liệu '{filename}' thành công!"
+        }
+    except Exception as e:
+        logger.error("Lỗi upload tài liệu: %s", e)
+        raise HTTPException(500, f"Lỗi tải tài liệu: {str(e)}")
+
+
+@app.get("/api/documents/session/{session_id}")
+async def get_session_document(session_id: str):
+    sess_doc = get_session_active_doc(session_id)
+    if not sess_doc:
+        return {"status": "none", "active_doc": None}
+    return {"status": "ok", "active_doc": sess_doc.get("info", {})}
+
+
+@app.delete("/api/documents/session/{session_id}")
+async def remove_session_document(session_id: str):
+    cleared = clear_session_active_doc(session_id)
+    return {"status": "ok", "cleared": cleared}
+
+
+@app.post("/api/documents/cross-recommend")
+async def cross_recommend(req: CrossRecommendRequest):
+    meta = get_document_meta(req.doc_id)
+    if not meta:
+        raise HTTPException(404, "Không tìm thấy tài liệu này trong kho.")
+    
+    md_text = get_document_markdown(req.doc_id) or ""
+    title = meta.get("title", "")
+    
+    concepts = extract_core_concepts(md_text, title=title)
+    rec_results = recommend_qnu_library_materials(concepts, retriever=retriever, top_k_per_type=3)
+    
+    return {
+        "status": "ok",
+        "doc_id": req.doc_id,
+        "title": title,
+        "concepts": concepts,
+        "recommendations": {
+            "textbooks": [build_source_item(d) for d in rec_results["textbooks"]],
+            "theses": [build_source_item(d) for d in rec_results["theses"]],
+            "references": [build_source_item(d) for d in rec_results["references"]],
+        },
+        "total_found": rec_results["total_found"]
+    }
+
+
+# ── Quản lý Kho Tài liệu Số Toàn văn (Admin Digital Library API) ──
+
+# Digital docs and batch test routes moved to routers/
+app.include_router(usage_voice_router)
+app.include_router(digital_docs_router)
+app.include_router(create_batch_test_router(chat))

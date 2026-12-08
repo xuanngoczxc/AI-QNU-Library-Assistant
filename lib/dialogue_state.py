@@ -95,18 +95,24 @@ class ConversationState:
             self.author = None
 
 
-# Global in-memory storage for dialogue states (LRU)
+# Global in-memory storage for dialogue states (LRU) + SQLite backup
+from .sqlite_store import load_kv_json, save_kv_json
+
 _dialogue_state_store: OrderedDict[str, ConversationState] = OrderedDict()
 
 
 def get_dialogue_state(session_id: str) -> ConversationState:
-    """Lấy ConversationState của session, nếu chưa có thì khởi tạo mới."""
+    """Lấy ConversationState của session từ RAM hoặc SQLite, nếu chưa có thì khởi tạo mới."""
     if not session_id:
         return ConversationState(session_id="")
     if session_id in _dialogue_state_store:
         _dialogue_state_store.move_to_end(session_id)
         return _dialogue_state_store[session_id]
-    state = ConversationState(session_id=session_id)
+    persisted = load_kv_json("dialogue_states", session_id)
+    if isinstance(persisted, dict):
+        state = ConversationState.from_dict(persisted)
+    else:
+        state = ConversationState(session_id=session_id)
     _dialogue_state_store[session_id] = state
     while len(_dialogue_state_store) > MAX_DST_SESSIONS:
         _dialogue_state_store.popitem(last=False)
@@ -114,7 +120,7 @@ def get_dialogue_state(session_id: str) -> ConversationState:
 
 
 def save_dialogue_state(session_id: str, state: ConversationState) -> None:
-    """Lưu trữ ConversationState của session."""
+    """Lưu trữ ConversationState của session vào RAM và SQLite."""
     if not session_id:
         return
     state.updated_at = time.time()
@@ -122,4 +128,5 @@ def save_dialogue_state(session_id: str, state: ConversationState) -> None:
     _dialogue_state_store.move_to_end(session_id)
     while len(_dialogue_state_store) > MAX_DST_SESSIONS:
         _dialogue_state_store.popitem(last=False)
+    save_kv_json("dialogue_states", session_id, state.to_dict(), max_rows=MAX_DST_SESSIONS)
 

@@ -15,22 +15,22 @@
       "latency_sla": 10.0
     }
   },
-  "timestamp": "2026-11-16 15:27:06",
-  "total_earned": 109.0,
+  "timestamp": "2026-12-07 10:05:20",
+  "total_earned": 109.5,
   "total_possible": 115.0,
-  "percentage": 94.8,
+  "percentage": 95.2,
   "classification": "XUẤT SẮC (EXCELLENT)",
   "kpi_metrics": {
-    "retrieval_hit_rate": 62.5,
+    "retrieval_hit_rate": 66.7,
     "sla_compliance_rate": 62.5,
     "total_turns": 24
   },
   "category_breakdown": {
     "TITLE_SEARCH": {
-      "earned": 19.5,
+      "earned": 14.5,
       "possible": 20.0,
       "cases": 4,
-      "passed": 3
+      "passed": 2
     },
     "AUTHOR_SEARCH": {
       "earned": 15.0,
@@ -45,10 +45,10 @@
       "passed": 1
     },
     "MAJOR_FILTER": {
-      "earned": 7.5,
+      "earned": 10.0,
       "possible": 10.0,
       "cases": 2,
-      "passed": 0
+      "passed": 2
     },
     "TEEN_CODE_SLANG": {
       "earned": 10.0,
@@ -75,10 +75,10 @@
       "passed": 1
     },
     "MULTI_TURN_DST": {
-      "earned": 7.0,
+      "earned": 10.0,
       "possible": 10.0,
       "cases": 2,
-      "passed": 1
+      "passed": 2
     },
     "CONTENT_TOC_QA": {
       "earned": 5.0,
@@ -96,18 +96,18 @@
       "score": 4.5,
       "passed": false,
       "failures": [
-        "Vượt ngưỡng SLA: 5303.1ms > 3000ms"
+        "Vượt ngưỡng SLA: 3854.4ms > 3000ms"
       ],
       "turns": [
         {
           "turn_index": 1,
           "query": "nhan đề : The Cambridge English Course 2",
-          "elapsed_ms": 5303.139448165894,
+          "elapsed_ms": 3854.445457458496,
           "earned_score": 4.5,
           "max_score": 5.0,
           "passed": false,
           "failures": [
-            "Vượt ngưỡng SLA: 5303.1ms > 3000ms"
+            "Vượt ngưỡng SLA: 3854.4ms > 3000ms"
           ],
           "checks": {
             "intent": true,
@@ -116,7 +116,7 @@
             "sla": false
           },
           "sources_count": 32,
-          "answer_preview": "Dưới đây là **32 tài liệu** về **The Cambridge Englis Course 2** (gồm **17 Sách**, **14 Giáo trình** và **1 Luận văn**) "
+          "answer_preview": "Dạ, mình tìm thấy **32 tài liệu** về **The Cambridge Englis Course 2** trong kho thư viện (gồm **17 Sách**, **14 Giáo tr"
         }
       ]
     },
@@ -125,26 +125,25 @@
       "name": "Bóc tách tiền tố 'Nhan đề chính ' có dấu",
       "category": "TITLE_SEARCH",
       "weight": 5.0,
-      "score": 5.0,
-      "passed": true,
-      "failures": [],
+      "score": 0.0,
+      "passed": false,
+      "failures": [
+        "Lỗi không xác định: TimeoutError: timed out"
+      ],
       "turns": [
         {
           "turn_index": 1,
           "query": "Nhan đề chính Chẩn đoán X quang lâm sàng",
-          "elapsed_ms": 1655.632495880127,
-          "earned_score": 5.0,
+          "elapsed_ms": 0.0,
+          "earned_score": 0.0,
           "max_score": 5.0,
-          "passed": true,
-          "failures": [],
-          "checks": {
-            "intent": true,
-            "retrieval": true,
-            "factuality": true,
-            "sla": true
-          },
-          "sources_count": 101,
-          "answer_preview": "Dạ, mình tìm thấy **101 tài liệu** về **Chẩn đoán X quang lâm sàng** trong kho thư viện (gồm **55 Sách**, **35 Luận văn*"
+          "passed": false,
+          "failures": [
+            "Lỗi không xác định: TimeoutError: timed out"
+          ],
+          "checks": {},
+          "sources_count": 0,
+          "answer_preview": ""
         }
       ]
     },
@@ -160,7 +159,7 @@
         {
           "turn_index": 1,
           "query": "nhan đề : Tiếng Anh dành cho người dịch thuật",
-          "elapsed_ms": 1978.6310195922852,
+          "elapsed_ms": 1008.3038806915283,
           "earned_score": 5.0,
           "max_score": 5.0,
           "passed": true,
@@ -172,7 +171,7 @@
             "sla": true
           },
           "sources_count": 7,
-          "answer_preview": "Thư viện QNU hiện có **7 tài liệu** về **Tiếng Anh dành cho người dịch thuật** thuộc ngành **Ngôn ngữ Anh** (gồm **4 Giá"
+          "answer_preview": "Dạ, mình tìm thấy **7 tài liệu** về **Tiếng Anh dành cho người dịch thuật** thuộc ngành **Ngôn ngữ Anh** trong kho thư v"
         }
       ]
     },
@@ -188,7 +187,7 @@
         {
           "turn_index": 1,
           "query": "nhan đề:Unforgettable days",
-          "elapsed_ms": 186.28454208374023,
+          "elapsed_ms": 887.1500492095947,
           "earned_score": 5.0,
           "max_score": 5.0,
           "passed": true,
@@ -216,7 +215,7 @@
         {
           "turn_index": 1,
           "query": "tác giả Alexander, L.G.",
-          "elapsed_ms": 86.87210083007812,
+          "elapsed_ms": 50.75716972351074,
           "earned_score": 5.0,
           "max_score": 5.0,
           "passed": true,
@@ -244,7 +243,7 @@
         {
           "turn_index": 1,
           "query": "sách của tác giả West, Morris L.",
-          "elapsed_ms": 76.47323608398438,
+          "elapsed_ms": 36.100149154663086,
           "earned_score": 5.0,
           "max_score": 5.0,
           "passed": true,
@@ -272,7 +271,7 @@
         {
           "turn_index": 1,
           "query": "Cấu trúc dữ liệu và giải thuật của Trần Thiên Thành sau năm 2020",
-          "elapsed_ms": 53.58266830444336,
+          "elapsed_ms": 31.488418579101562,
           "earned_score": 10.0,
           "max_score": 10.0,
           "passed": true,
@@ -293,30 +292,26 @@
       "name": "Khử nhiễu Tháp Chăm Bánh Ít (Không bị kích hoạt nhầm ngành CNTT)",
       "category": "MAJOR_FILTER",
       "weight": 5.0,
-      "score": 4.5,
-      "passed": false,
-      "failures": [
-        "Vượt ngưỡng SLA: 8663.4ms > 5000ms"
-      ],
+      "score": 5.0,
+      "passed": true,
+      "failures": [],
       "turns": [
         {
           "turn_index": 1,
           "query": "Tìm các công trình nghiên cứu về Cụm tháp Chăm Bánh Ít và Tháp Đôi tại Quy Nhơn?",
-          "elapsed_ms": 8663.362979888916,
-          "earned_score": 4.5,
+          "elapsed_ms": 4875.192642211914,
+          "earned_score": 5.0,
           "max_score": 5.0,
-          "passed": false,
-          "failures": [
-            "Vượt ngưỡng SLA: 8663.4ms > 5000ms"
-          ],
+          "passed": true,
+          "failures": [],
           "checks": {
             "intent": true,
             "retrieval": true,
             "constraints": true,
-            "sla": false
+            "sla": true
           },
           "sources_count": 86,
-          "answer_preview": "Thư viện QNU hiện có **86 tài liệu** về **Công trình nghiên cứu về Cụm tháp Chăm Bánh Ít và Tháp Đôi tại Quy Nhơn** (gồm"
+          "answer_preview": "Dưới đây là **86 tài liệu** về **Công trình nghiên cứu về Cụm tháp Chăm Bánh Ít và Tháp Đôi tại Quy Nhơn** (gồm **84 Luậ"
         }
       ]
     },
@@ -325,30 +320,26 @@
       "name": "Khử nhiễu Đại Việt Sử Ký Toàn Thư (Không bị gán nhầm ngành Kế toán)",
       "category": "MAJOR_FILTER",
       "weight": 5.0,
-      "score": 3.0,
-      "passed": false,
-      "failures": [
-        "Số lượng nguồn 0 < 1"
-      ],
+      "score": 5.0,
+      "passed": true,
+      "failures": [],
       "turns": [
         {
           "turn_index": 1,
           "query": "Bộ 'Đại Việt Sử ký Toàn thư' thư viện có trọn bộ bao nhiêu tập? Có bị thiếu tập nào không?",
-          "elapsed_ms": 2189.121723175049,
-          "earned_score": 3.0,
+          "elapsed_ms": 6404.8662185668945,
+          "earned_score": 5.0,
           "max_score": 5.0,
-          "passed": false,
-          "failures": [
-            "Số lượng nguồn 0 < 1"
-          ],
+          "passed": true,
+          "failures": [],
           "checks": {
             "intent": true,
-            "retrieval": false,
+            "retrieval": true,
             "constraints": true,
             "sla": true
           },
-          "sources_count": 0,
-          "answer_preview": "📋 **Quy định Thư viện QNU (Theo Trách nhiệm của người sử dụng thư viện - Điều 11):**  **Điều 11. Trách nhiệm của người s"
+          "sources_count": 107,
+          "answer_preview": "Dưới đây là **107 tài liệu** về **Bộ 'Đại Việt Sử ký Toàn thư' có trọn bộ bao nhiêu tập? Có bị thiếu tập** (gồm **73 Sác"
         }
       ]
     },
@@ -364,7 +355,7 @@
         {
           "turn_index": 1,
           "query": "ad ơiiii, tìm giùm t cuốn ctdl> của thầy nghĩa zới, chìu nay thi ròi huhu k bít kệ nèo lun",
-          "elapsed_ms": 87.98885345458984,
+          "elapsed_ms": 33.32996368408203,
           "earned_score": 10.0,
           "max_score": 10.0,
           "passed": true,
@@ -392,7 +383,7 @@
         {
           "turn_index": 1,
           "query": "Cho biết thư viện QNU tại Cù Lao Xanh mở cửa lúc mấy giờ?",
-          "elapsed_ms": 26.695966720581055,
+          "elapsed_ms": 31.269311904907227,
           "earned_score": 5.0,
           "max_score": 5.0,
           "passed": true,
@@ -419,7 +410,7 @@
         {
           "turn_index": 1,
           "query": "Thư viện trường mở cửa vào những khung giờ nào?",
-          "elapsed_ms": 76.75480842590332,
+          "elapsed_ms": 50.992727279663086,
           "earned_score": 5.0,
           "max_score": 5.0,
           "passed": true,
@@ -446,7 +437,7 @@
         {
           "turn_index": 1,
           "query": "ABCXYZ123456 Không Tồn Tại",
-          "elapsed_ms": 399.83367919921875,
+          "elapsed_ms": 191.65372848510742,
           "earned_score": 10.0,
           "max_score": 10.0,
           "passed": true,
@@ -473,7 +464,7 @@
         {
           "turn_index": 1,
           "query": "Gợi ý tài liệu phổ biến",
-          "elapsed_ms": 2375.6909370422363,
+          "elapsed_ms": 1195.9762573242188,
           "earned_score": 5.0,
           "max_score": 5.0,
           "passed": true,
@@ -500,7 +491,7 @@
         {
           "turn_index": 1,
           "query": "Tìm tài liệu về công nghệ thông tin",
-          "elapsed_ms": 725.3611087799072,
+          "elapsed_ms": 433.11429023742676,
           "earned_score": 1.5,
           "max_score": 1.5,
           "passed": true,
@@ -510,12 +501,12 @@
             "retrieval": true
           },
           "sources_count": 10,
-          "answer_preview": "Chào bạn, hệ thống ghi nhận **10 tài liệu** thuộc ngành **Công nghệ thông tin** (gồm **7 Giáo trình**, **2 Kiểm định** v"
+          "answer_preview": "Thư viện QNU hiện có **10 tài liệu** thuộc ngành **Công nghệ thông tin** (gồm **7 Giáo trình**, **2 Kiểm định** và **1 T"
         },
         {
           "turn_index": 2,
           "query": "Thu hẹp vào trí tuệ nhân tạo",
-          "elapsed_ms": 534.8012447357178,
+          "elapsed_ms": 260.8010768890381,
           "earned_score": 1.5,
           "max_score": 1.5,
           "passed": true,
@@ -525,12 +516,12 @@
             "constraints": true
           },
           "sources_count": 346,
-          "answer_preview": "Chào bạn, hệ thống ghi nhận **346 tài liệu** về **Trí tuệ nhân tạo** (gồm **231 Luận văn**, **60 Sách**, **27 Giáo trình"
+          "answer_preview": "Thư viện QNU hiện có **346 tài liệu** về **Trí tuệ nhân tạo** (gồm **231 Luận văn**, **60 Sách**, **27 Giáo trình**, **2"
         },
         {
           "turn_index": 3,
           "query": "Chọn 3 tài liệu phù hợp nhất",
-          "elapsed_ms": 19.38796043395996,
+          "elapsed_ms": 16.360998153686523,
           "earned_score": 2.0,
           "max_score": 2.0,
           "passed": true,
@@ -549,17 +540,14 @@
       "name": "Hội thoại nhiều lượt: Thay đổi điều kiện năm xuất bản",
       "category": "MULTI_TURN_DST",
       "weight": 5.0,
-      "score": 2.0,
-      "passed": false,
-      "failures": [
-        "Câu trả lời thiếu nội dung bắt buộc: 'Python'",
-        "Số lượng nguồn 0 < 1"
-      ],
+      "score": 5.0,
+      "passed": true,
+      "failures": [],
       "turns": [
         {
           "turn_index": 1,
           "query": "Tìm sách về lập trình Python",
-          "elapsed_ms": 305.7131767272949,
+          "elapsed_ms": 151.75223350524902,
           "earned_score": 1.0,
           "max_score": 1.0,
           "passed": true,
@@ -573,35 +561,31 @@
         {
           "turn_index": 2,
           "query": "Chỉ lấy sách xuất bản từ năm 2020 trở đi",
-          "elapsed_ms": 112.05744743347168,
-          "earned_score": 0.0,
+          "elapsed_ms": 56.78248405456543,
+          "earned_score": 2.0,
           "max_score": 2.0,
-          "passed": false,
-          "failures": [
-            "Câu trả lời thiếu nội dung bắt buộc: 'Python'"
-          ],
+          "passed": true,
+          "failures": [],
           "checks": {
-            "constraints": false
+            "constraints": true
           },
-          "sources_count": 0,
-          "answer_preview": "Hiện tại Thư viện QNU chưa tìm thấy tài liệu loại **Sách** phù hợp trong dữ liệu."
+          "sources_count": 2,
+          "answer_preview": "Thư viện QNU hiện có **2 tài liệu** về **Lập trình python** (toàn bộ là **2 Giáo trình**). Gửi bạn danh sách tra cứu phù"
         },
         {
           "turn_index": 3,
           "query": "Không giới hạn năm xuất bản nữa",
-          "elapsed_ms": 97.0766544342041,
-          "earned_score": 1.0,
+          "elapsed_ms": 81.77995681762695,
+          "earned_score": 2.0,
           "max_score": 2.0,
-          "passed": false,
-          "failures": [
-            "Số lượng nguồn 0 < 1"
-          ],
+          "passed": true,
+          "failures": [],
           "checks": {
-            "retrieval": false,
+            "retrieval": true,
             "constraints": true
           },
-          "sources_count": 0,
-          "answer_preview": "Hiện tại Thư viện QNU chưa tìm thấy tài liệu loại **Sách** phù hợp trong dữ liệu."
+          "sources_count": 2,
+          "answer_preview": "Thư viện QNU hiện có **2 tài liệu** về **Lập trình python** (toàn bộ là **2 Giáo trình**). Gửi bạn danh sách tra cứu phù"
         }
       ]
     },
@@ -617,7 +601,7 @@
         {
           "turn_index": 1,
           "query": "Cuốn sách Quản trị học này có bao nhiêu chương và nội dung chương 3 nói về gì?",
-          "elapsed_ms": 17.041921615600586,
+          "elapsed_ms": 17.661094665527344,
           "earned_score": 5.0,
           "max_score": 5.0,
           "passed": true,
@@ -643,7 +627,7 @@
         {
           "turn_index": 1,
           "query": "sách của hiển",
-          "elapsed_ms": 111.07873916625977,
+          "elapsed_ms": 68.04537773132324,
           "earned_score": 5.0,
           "max_score": 5.0,
           "passed": true,
@@ -670,7 +654,7 @@
         {
           "turn_index": 1,
           "query": "sách của tôi",
-          "elapsed_ms": 27.678251266479492,
+          "elapsed_ms": 20.113468170166016,
           "earned_score": 5.0,
           "max_score": 5.0,
           "passed": true,
@@ -697,7 +681,7 @@
         {
           "turn_index": 1,
           "query": "vậy nếu tôi mượn sách quá 90 ngày thì sao??",
-          "elapsed_ms": 77.5599479675293,
+          "elapsed_ms": 43.07198524475098,
           "earned_score": 5.0,
           "max_score": 5.0,
           "passed": true,

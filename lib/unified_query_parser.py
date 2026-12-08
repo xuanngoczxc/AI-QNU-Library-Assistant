@@ -192,8 +192,7 @@ def parse_catalog_query(
         # Loại bỏ doc_type terms khỏi search_q nếu doc_type không phải Kiểm định
         if doc_type and doc_type != "Kiểm định":
             c_dt = clean_query_doc_type_terms(search_q, doc_type)
-            if c_dt and len(c_dt.strip()) >= 2:
-                search_q = c_dt.strip()
+            search_q = c_dt.strip() if c_dt is not None else ""
 
         # Loại bỏ năm và cụm từ thời gian khỏi search_q
         if year_val and search_q:

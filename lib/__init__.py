@@ -3,9 +3,9 @@ lib/__init__.py — All core library modules.
 
 Core modules (originally in app.py):
   config, state, logging_setup, models, llm_client, llm_prompts,
-  pdf_helpers, catalog, reranking, followup
+  catalog, reranking, followup, sqlite_store
 
-Standalone modules (moved from project root):
-  text_utils, search_engine, intent_classifier, load_pdf,
-  pdf_manager, semantic_search, voice_input
+Standalone & RAG modules:
+  text_utils, search_engine, intent_classifier, semantic_search, voice_input,
+  digital_library_manager, doc_parser, doc_rag_engine, doc_storage
 """

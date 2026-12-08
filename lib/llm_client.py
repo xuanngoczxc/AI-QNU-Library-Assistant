@@ -97,12 +97,13 @@ async def call_llm_async(messages: list, temperature: float = 0.3) -> str:
     last_error: Optional[str] = None
 
     model_chain = [OPENROUTER_MODEL] + list(OPENROUTER_FALLBACK_MODELS)
-    max_retries = 3
+    max_retries = 2
 
-    timeout_config = httpx.Timeout(120.0, connect=15.0)
+    timeout_config = httpx.Timeout(60.0, connect=10.0)
 
     async with httpx.AsyncClient(timeout=timeout_config) as client:
         for model_idx, model_name in enumerate(model_chain):
+            has_next_model = model_idx < len(model_chain) - 1
             for attempt in range(max_retries):
                 try:
                     req_payload = {
@@ -141,8 +142,12 @@ async def call_llm_async(messages: list, temperature: float = 0.3) -> str:
                     if response.status_code != 200:
                         last_error = f"OpenRouter error [{response.status_code}]: {response.text[:200]}"
                         record_llm_failure(last_error)
+                        # Fast-fail on upstream gateway errors (502/503/504) if fallback exists or after 1s
+                        if response.status_code in (502, 503, 504) and has_next_model:
+                            logger.warning("LLM %s upstream [%s] → switching to fallback", model_name, response.status_code)
+                            break
                         if attempt < max_retries - 1:
-                            wait = 2 ** (attempt + 1)
+                            wait = 1.0 if response.status_code in (502, 503, 504) else float(2 ** (attempt + 1))
                             llm_stats["retries"] += 1
                             logger.warning("LLM error, retrying in %ss (attempt %d/%d): %s", wait, attempt + 1, max_retries, last_error)
                             await asyncio.sleep(wait)

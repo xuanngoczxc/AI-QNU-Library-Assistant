@@ -46,8 +46,8 @@ RUN python -c "from lib.search_engine import DocumentIndexer; DocumentIndexer.lo
 COPY --from=frontend-builder /app/frontend/dist /code/frontend/dist
 
 # Phân quyền thư mục runtime
-RUN mkdir -p /code/Data /code/usage-logs /data/.cache \
-    && chmod -R 777 /code/Data /code/usage-logs /data
+RUN mkdir -p /code/Data /code/Data/digital_library /code/storage /code/usage-logs /data/.cache \
+    && chmod -R 777 /code/Data /code/storage /code/usage-logs /data
 
 EXPOSE 8000
 

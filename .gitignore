@@ -18,6 +18,9 @@ vector_db/
 # Usage logs (JSONL)
 usage-logs/
 
+# Runtime SQLite, Qdrant & digital cache
+storage/
+
 # Archives
 *.zip
 *.tar

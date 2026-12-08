@@ -88,6 +88,7 @@ _SLOT_BOUNDARY_PATTERN = re.compile(
     r"|(?:tu\s+nam|den\s+nam|sau\s+nam|truoc\s+nam)\s+\d{4}"
     r"|nam\s+\d{4}"
     r"|moi\s+nhat|gan\s+day\s+nhat|cu\s+nhat|lau\s+doi\s+nhat"
+    r"|hot\s+nhat|noi\s+tieng(?:\s+nhat)?|hay\s+nhat|pho\s+bien(?:\s+nhat)?|ban\s+chay(?:\s+nhat)?|tieu\s+bieu(?:\s+nhat)?|dac\s+sac(?:\s+nhat)?|dang\s+doc(?:\s+nhat)?|xuat\s+sac(?:\s+nhat)?|kinh\s+dien(?:\s+nhat)?|duoc\s+(?:yeu\s+thich|doc|tim|muon)\s+(?:nhieu\s+)?nhat|hot"
     r"|o\s+dau|o\s+phong\s+(?:doc\s+)?nao|o\s+kho\s+nao|phong\s+nao|kho\s+nao"
     r"|co\s+(?:nhung\s+|cac\s+)?(?:sach|tai\s+lieu|giao\s+trinh|cuon|quyen)\s+nao"
     r"|co\s+(?:sach|tai\s+lieu|cuon)\s+(?:gi|nao)"
@@ -107,6 +108,7 @@ _SLOT_START_PATTERN = re.compile(
     r"|(?:tu\s+nam|den\s+nam|sau\s+nam|truoc\s+nam)\s+\d{4}"
     r"|nam\s+\d{4}|\d{4}"
     r"|moi\s+nhat|gan\s+day\s+nhat|gan\s+nhat|cu\s+nhat|lau\s+doi\s+nhat|som\s+nhat"
+    r"|hot\s+nhat|noi\s+tieng(?:\s+nhat)?|hay\s+nhat|pho\s+bien(?:\s+nhat)?|ban\s+chay(?:\s+nhat)?|tieu\s+bieu(?:\s+nhat)?|dac\s+sac(?:\s+nhat)?|dang\s+doc(?:\s+nhat)?|xuat\s+sac(?:\s+nhat)?|kinh\s+dien(?:\s+nhat)?|duoc\s+(?:yeu\s+thich|doc|tim|muon)\s+(?:nhieu\s+)?nhat|hot"
     r"|o\s+dau|o\s+phong|o\s+kho|phong\s+nao|kho\s+nao"
     r"|co\s+(?:nhung\s+|cac\s+)?(?:sach|tai\s+lieu|giao\s+trinh|cuon|quyen)"
     r"|co\s+(?:sach|tai\s+lieu|cuon)"
@@ -174,9 +176,9 @@ def extract_author_and_remaining(query: str, author_index: Optional[AuthorIndex]
                     matched_author = cand
                     remaining = rem_candidate
                     # Kiểm tra xem có từ thừa (như XYZ) đứng trước mốc thời gian/hành vi không
-                    slot_b = re.search(r'\b(?:moi\s+nhat|gan\s+day\s+nhat|gan\s+nhat|cu\s+nhat|lau\s+doi\s+nhat|som\s+nhat|(?:xuat\s+ban\s+)?(?:vao\s+)?nam\s+\d{4}|(?:tu|sau|truoc|den)\s+nam\s+\d{4}|xuat\s+ban|nam\s+\d{4}|\d{4}|phat\s+hanh|tai\s+ban|co\s+khong|khong|o\s+dau|phong|kho)\b', remaining)
+                    slot_b = re.search(r'\b(?:moi\s+nhat|gan\s+day\s+nhat|gan\s+nhat|cu\s+nhat|lau\s+doi\s+nhat|som\s+nhat|hot\s+nhat|noi\s+tieng(?:\s+nhat)?|hay\s+nhat|pho\s+bien(?:\s+nhat)?|ban\s+chay(?:\s+nhat)?|tieu\s+bieu(?:\s+nhat)?|dac\s+sac(?:\s+nhat)?|dang\s+doc(?:\s+nhat)?|hot|(?:xuat\s+ban\s+)?(?:vao\s+)?nam\s+\d{4}|(?:tu|sau|truoc|den)\s+nam\s+\d{4}|xuat\s+ban|nam\s+\d{4}|\d{4}|phat\s+hanh|tai\s+ban|co\s+khong|khong|o\s+dau|phong|kho)\b', remaining)
                     extra_words = remaining[:slot_b.start()].strip() if slot_b else ""
-                    if extra_words and len(extra_words.split()) <= 2 and not re.search(r'\b(?:moi|gan|cu|lau|som|nhat)\b', extra_words):
+                    if extra_words and len(extra_words.split()) <= 2 and not re.search(r'\b(?:moi|gan|cu|lau|som|nhat|hot|hay)\b', extra_words):
                         matched_author = f"{matched_author} {extra_words}"
                         remaining = remaining[len(extra_words):].strip()
                     break
@@ -261,6 +263,14 @@ def handle_author_inquiry(query: str, retriever=None, author_index: Optional[Aut
         return None
 
     q_norm = normalize_text(query).strip()
+
+    # Guard: Nếu câu hỏi hỏi về nội dung, quan điểm, khái niệm, nguyên tắc, mối quan hệ ("theo tác giả X", "quan điểm của tác giả X")
+    # và không có từ khóa yêu cầu tìm kiếm sách/danh mục ("tìm sách", "sách của tác giả", "có sách nào của")
+    # -> Đây là câu hỏi nội dung học thuật/Digital Library RAG, không phải tra cứu danh mục tác giả OPAC.
+    content_inquiry_pattern = r"\b(?:moi\s+quan\s+he|quan\s+diem|dinh\s+nghia|khai\s+niem|noi\s+dung|nhu\s+the\s+nao|la\s+gi|nguyen\s+tac|phuong\s+phap|giai\s+phap|tai\s+sao|theo\s+tac\s+gia|y\s+nghia|dac\s+diem|vai\s+tro|muc\s+tieu)\b"
+    catalog_author_pattern = r"\b(?:tim\s+sach|cac\s+sach|danh\s+sach\s+sach|co\s+sach\s+nao\s+cua|sach\s+moi\s+cua|nhung\s+cuon\s+sach\s+cua|liet\s+ke\s+sach)\b"
+    if re.search(content_inquiry_pattern, q_norm) and not re.search(catalog_author_pattern, q_norm):
+        return None
 
     # Step 1: Extract author entity and remaining slots
     author_norm, author_display, remaining, title_cand = extract_author_and_remaining(query, author_index)
@@ -387,7 +397,7 @@ def handle_author_inquiry(query: str, retriever=None, author_index: Optional[Aut
 
     # Step 3.5: Kiểm tra tính nhất quán dấu tiếng Việt (VD: Nguyễn Nhật Ánh vs Nguyễn Nhật Anh)
     if all_author_docs:
-        m_a = re.search(r'\b(?:tác\s+(?:giả|gả|gia)\s+|của\s+(?:tác\s+(?:giả|gả|gia)\s+)?)([A-Za-zÀ-ỹ\s]+?)(?:\s+(?:xuất\s+bản|năm|ở|thuộc|không|chưa)|\?|$)', query, re.IGNORECASE)
+        m_a = re.search(r'\b(?:tác\s+(?:giả|gả|gia)\s+|của\s+(?:tác\s+(?:giả|gả|gia)\s+)?)([A-Za-zÀ-ỹ\s]+?)(?:\s+(?:xuất\s+bản|năm|ở|thuộc|không|chưa|hot|nổi\s+tiếng|hay\s+nhất|mới\s+nhất|cũ\s+nhất|phổ\s+biến|bán\s+chạy|tiêu\s+biểu|đặc\s+sắc)|\?|$)', query, re.IGNORECASE)
         if m_a:
             u_author = m_a.group(1).strip()
             u_words = u_author.lower().split()
