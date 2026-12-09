@@ -1,9 +1,11 @@
 """Digital document management and view-only reader routes."""
 
+import asyncio
+import hashlib
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Query, Body
+from fastapi import APIRouter, BackgroundTasks, HTTPException, UploadFile, File, Form, Query, Body
 from fastapi.responses import FileResponse
 
 from lib.state import is_valid_admin_token
@@ -23,7 +25,7 @@ router = APIRouter()
 async def admin_list_digital_docs(data: dict = Body(...)):
     if not is_valid_admin_token(data.get("token", "")):
         raise HTTPException(401, "Token không hợp lệ")
-    books = list_digital_books()
+    books = await asyncio.to_thread(list_digital_books)
     total_pages = sum(b.get("total_pages", 0) for b in books)
     total_chunks = sum(b.get("total_chunks", 0) for b in books)
     return {
@@ -36,10 +38,15 @@ async def admin_list_digital_docs(data: dict = Body(...)):
 
 
 @router.post("/api/admin/digital-docs/upload")
-async def admin_upload_digital_doc(token: str = Form(...), file: UploadFile = File(...)):
+async def admin_upload_digital_doc(
+    background_tasks: BackgroundTasks,
+    token: str = Form(...),
+    file: UploadFile = File(...),
+):
     if not is_valid_admin_token(token):
         raise HTTPException(401, "Token không hợp lệ")
-    ext = Path(file.filename or "").suffix.lower()
+    safe_name = Path(file.filename or "document.pdf").name
+    ext = Path(safe_name).suffix.lower()
     if ext not in (".pdf", ".epub", ".docx"):
         raise HTTPException(400, "Chỉ chấp nhận tệp định dạng .pdf, .epub hoặc .docx")
 
@@ -48,22 +55,37 @@ async def admin_upload_digital_doc(token: str = Form(...), file: UploadFile = Fi
         raise HTTPException(400, "Kích thước tệp vượt quá 60MB")
 
     DIGITAL_LIB_DIR.mkdir(parents=True, exist_ok=True)
-    target_path = DIGITAL_LIB_DIR / file.filename
-    with open(target_path, "wb") as f:
-        f.write(content)
+    target_path = DIGITAL_LIB_DIR / safe_name
+    await asyncio.to_thread(target_path.write_bytes, content)
 
-    book_entry = ingest_file(target_path, force_reindex=True)
-    return {"status": "ok", "book": book_entry}
+    # Chạy ingest ở nền (threadpool) để không làm treo event loop hay timeout proxy
+    background_tasks.add_task(ingest_file, target_path, True)
+    doc_id = hashlib.sha256(content).hexdigest()[:16]
+    pending_book = {
+        "doc_id": doc_id,
+        "title": Path(safe_name).stem,
+        "author": "Đang trích xuất...",
+        "filename": safe_name,
+        "total_pages": 0,
+        "total_chunks": 0,
+        "concepts": [],
+        "status": "indexing",
+    }
+    return {"status": "ok", "indexing": True, "book": pending_book}
 
 
 @router.post("/api/admin/digital-docs/sync")
-async def admin_sync_digital_docs(data: dict = Body(...)):
+async def admin_sync_digital_docs(
+    background_tasks: BackgroundTasks,
+    data: dict = Body(...),
+):
     if not is_valid_admin_token(data.get("token", "")):
         raise HTTPException(401, "Token không hợp lệ")
-    sync_all_digital_books()
-    books = list_digital_books()
+    background_tasks.add_task(sync_all_digital_books)
+    books = await asyncio.to_thread(list_digital_books)
     return {
         "status": "ok",
+        "syncing": True,
         "total_books": len(books),
         "total_pages": sum(b.get("total_pages", 0) for b in books),
         "total_chunks": sum(b.get("total_chunks", 0) for b in books),
