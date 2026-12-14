@@ -119,6 +119,7 @@ export interface ChatMessage {
   totalFound?: number;
   followUps?: FollowUpSuggestion[];
   isError?: boolean;
+  attachedDocs?: { doc_id: string; filename: string }[];
 }
 
 export interface MajorItem {

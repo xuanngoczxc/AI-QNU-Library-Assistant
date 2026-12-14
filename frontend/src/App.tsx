@@ -54,6 +54,10 @@ export const App: React.FC = () => {
   const {
     messages,
     isStreaming,
+    activeDocs,
+    isUploadingDoc,
+    uploadDoc,
+    removeDoc,
     sendMessage,
     stopStreaming,
     clearChat,
@@ -131,6 +135,10 @@ export const App: React.FC = () => {
           onStopStreaming={stopStreaming}
           onShowToast={showToast}
           selectedMajor={selectedMajor}
+          activeDocs={activeDocs}
+          isUploadingDoc={isUploadingDoc}
+          onUploadDoc={uploadDoc}
+          onRemoveDoc={removeDoc}
         />
       </main>
 

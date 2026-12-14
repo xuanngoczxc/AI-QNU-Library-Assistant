@@ -280,7 +280,7 @@ export async function fetchRecentActivity(limit = 10) {
 export async function uploadDocument(
   file: File,
   sessionId: string
-): Promise<{ status: string; doc_id: string; meta: ActiveDocumentInfo; message: string }> {
+): Promise<{ status: string; doc_id: string; meta: ActiveDocumentInfo; docs?: ActiveDocumentInfo[]; message: string }> {
   const fd = new FormData();
   fd.append('file', file);
   fd.append('session_id', sessionId);
@@ -304,9 +304,11 @@ export async function fetchSessionDocument(
 }
 
 export async function removeSessionDocument(
-  sessionId: string
+  sessionId: string,
+  docId?: string
 ): Promise<{ status: string; cleared: boolean }> {
-  const res = await fetch(`/api/documents/session/${sessionId}`, {
+  const qs = docId ? `?doc_id=${encodeURIComponent(docId)}` : '';
+  const res = await fetch(`/api/documents/session/${sessionId}${qs}`, {
     method: 'DELETE',
   });
   if (!res.ok) throw new Error('Không thể gỡ tài liệu khỏi phiên làm việc');

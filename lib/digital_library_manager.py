@@ -407,7 +407,11 @@ DIGITAL_STOPWORDS = {
     "khi", "ra", "cu", "sap", "da", "se", "dang", "vua", "chua", "roi", "khong", "ko",
     "sao", "vi", "dau", "may", "nhieu", "ai", "hay", "thi", "ma", "de", "tu", "den",
     "nay", "do", "kia", "day", "vay", "nhi", "ha", "nhe", "nha", "len", "xuong", "vao",
-    "hom", "qua", "ngay", "luc", "thoi", "diem", "lan", "nua", "muon", "can", "xem"
+    "hom", "qua", "ngay", "luc", "thoi", "diem", "lan", "nua", "muon", "can", "xem",
+    "file", "tep", "bai", "cai", "cuon", "quyen", "doan", "phan", "muc", "chuong",
+    "trang", "noi", "dung", "thong", "tin", "thu", "ay", "no", "day", "tren", "duoi",
+    "sau", "truoc", "nay", "kia", "do", "giai", "thich", "tom", "tat", "phan", "tich",
+    "gui", "up", "dinh", "kem"
 }
 
 
@@ -526,20 +530,40 @@ _DIGITAL_CONTENT_CUES = re.compile(
 )
 
 
+_DIGITAL_CATALOG_PREFIX_RE = re.compile(
+    r'^(?:tim\s+|tra\s+cuu\s+|cho\s+(?:toi|minh|em)\s+(?:tim|xin)\s+)?'
+    r'(?:sach|tai\s+lieu|giao\s+trinh|luan\s+van|luan\s+an|khoa\s+luan|de\s+tai|tap\s+chi)\b'
+)
+
+
 def should_search_digital_library(query: str) -> bool:
     """
     Cổng lọc nhanh trước khi truy xuất Kho Tài liệu Số PDF:
-    Loại bỏ câu quá ngắn, câu hỏi quy chế/địa chỉ/giờ mở cửa thuần túy.
+    Loại bỏ câu quá ngắn, câu hỏi quy chế/địa chỉ/giờ mở cửa thuần túy,
+    và các câu tìm kiếm tên sách/chủ đề catalog (như 'sach ngon ngu han quoc').
     """
     if not query or len(query.strip()) < 4:
         return False
     q_norm = _unify_vn_spelling(query)
     if _DIGITAL_POLICY_EXCLUDE.search(q_norm) and not any(w in q_norm for w in ("pdf", "toan van", "tai lieu so")):
         return False
+    has_content_cue = bool(_DIGITAL_CONTENT_CUES.search(q_norm))
+    if _DIGITAL_CATALOG_PREFIX_RE.search(q_norm) and not has_content_cue:
+        return False
     tokens = [w for w in re.findall(r'\w+', q_norm) if len(w) > 1 and w not in DIGITAL_STOPWORDS]
-    if _DIGITAL_CONTENT_CUES.search(q_norm):
+    if has_content_cue:
         return len(tokens) >= 1
     return len(tokens) >= 3
+
+
+def _clean_markdown_noise(text: str) -> str:
+    """Loại bỏ ký tự Markdown thô (###, **, ___, ■) để hiển thị trích đoạn sạch đẹp."""
+    t = str(text or "")
+    t = re.sub(r'#{1,6}\s*', ' ', t)
+    t = re.sub(r'[*_`~■□▪▫•]+', ' ', t)
+    t = re.sub(r'[_\-.]{3,}', ' ', t)
+    t = re.sub(r'\s+', ' ', t).strip()
+    return t
 
 
 def build_extractive_digital_answer(query: str, chunks: List[Dict[str, Any]]) -> str:
@@ -552,21 +576,27 @@ def build_extractive_digital_answer(query: str, chunks: List[Dict[str, Any]]) ->
     lines = ["Dưới đây là các nội dung liên quan được trích trực tiếp từ Kho Tài liệu Số:"]
     seen_snippets = set()
     for c in chunks[:3]:
-        title = str(c.get("doc_title") or "Tài liệu số").strip().strip("*").strip()
+        title = _clean_markdown_noise(c.get("doc_title") or "Tài liệu số") or "Tài liệu số"
         page = c.get("page", 1)
-        chapter = str(c.get("chapter") or "").strip()
-        section = str(c.get("section") or "").strip()
-        raw_content = re.sub(r'\s+', ' ', str(c.get("content") or "")).strip()
+        chapter = _clean_markdown_noise(c.get("chapter") or "")
+        section = _clean_markdown_noise(c.get("section") or "")
+        raw_content = _clean_markdown_noise(c.get("content") or "")
         if not raw_content:
             continue
-        snippet = raw_content[:360].rstrip()
-        if len(raw_content) > 360:
+        snippet = raw_content[:320].rstrip()
+        if len(raw_content) > 320:
             snippet += "..."
         key = (title, page, snippet[:80])
         if key in seen_snippets:
             continue
         seen_snippets.add(key)
-        loc_info = f" | {section or chapter}" if (section or chapter) else ""
-        lines.append(f"\n- **{snippet}** `[{title}, Trang {page}{loc_info}]`")
+
+        raw_loc = section or chapter
+        if " - " in raw_loc:
+            raw_loc = raw_loc.split(" - ")[-1].strip()
+        if len(raw_loc) > 65:
+            raw_loc = raw_loc[:62].rstrip() + "..."
+        loc_info = f" — {raw_loc}" if raw_loc and raw_loc.lower() != "mở đầu" else ""
+        lines.append(f"\n- {snippet} *({title}, Trang {page}{loc_info})*")
     lines.append("\nBạn có thể nhấn vào tài liệu bên dưới để xem trực tiếp bản gốc.")
     return "\n".join(lines)

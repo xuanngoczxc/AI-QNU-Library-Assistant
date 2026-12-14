@@ -24,8 +24,8 @@ def _clean_article_title(raw_line: str) -> str:
     return t
 
 
-def extract_referenced_titles(text: str, max_refs: int = 8) -> List[str]:
-    """Trích xuất tên sách/tài liệu từ mục Tài liệu tham khảo (nếu có trong văn bản)."""
+def extract_referenced_entries(text: str, max_refs: int = 8) -> List[Dict[str, str]]:
+    """Trích xuất (tác giả, năm, tên sách) từ mục Tài liệu tham khảo (nếu có trong văn bản)."""
     if not text:
         return []
     m = re.search(
@@ -36,26 +36,45 @@ def extract_referenced_titles(text: str, max_refs: int = 8) -> List[str]:
     if not m:
         return []
     ref_block = m.group(1)
-    titles: List[str] = []
+    entries: List[Dict[str, str]] = []
+    seen_titles = set()
     for raw_line in ref_block.splitlines():
         line = raw_line.strip()
         if len(line) < 12:
             continue
         # Bỏ phần tác giả + năm ở đầu: "Tác giả (2019), Tên sách, NXB..."
-        m_title = re.search(r'\(\s*(?:19|20)\d{2}\s*\)\s*[,.:]\s*([^,\n.;]{6,120})', line)
-        if not m_title:
+        m_entry = re.search(
+            r'^[-*•\d.\[\]\s]*([^(\n]{2,80}?)\s*\(\s*((?:19|20)\d{2})\s*\)\s*[,.:]\s*([^,\n.;]{6,120})',
+            line,
+        )
+        author = ""
+        year = ""
+        cand = ""
+        if m_entry:
+            author = m_entry.group(1).strip(" ,.;:-")
+            year = m_entry.group(2).strip()
+            cand = m_entry.group(3).strip().strip('"\'“”*')
+        else:
             # Dạng "Tác giả (Sưu tầm...), Tên sách, NXB..."
-            m_title = re.search(r'\([^)]+\)\s*[,.:]\s*([^,\n.;]{6,120})', line)
-        if m_title:
-            cand = m_title.group(1).strip().strip('"\'“”*')
-            # Bỏ phụ đề sau dấu – hoặc : nếu quá dài
+            m_title = re.search(r'^[-*•\d.\[\]\s]*([^(\n]{2,80}?)\s*\([^)]+\)\s*[,.:]\s*([^,\n.;]{6,120})', line)
+            if m_title:
+                author = m_title.group(1).strip(" ,.;:-")
+                cand = m_title.group(2).strip().strip('"\'“”*')
+        if cand:
             if len(cand) > 65 and '–' in cand:
                 cand = cand.split('–', 1)[0].strip()
-            if 6 <= len(cand) <= 110 and cand not in titles:
-                titles.append(cand)
-        if len(titles) >= max_refs:
+            t_norm = normalize_text(cand)
+            if 6 <= len(cand) <= 110 and t_norm not in seen_titles:
+                seen_titles.add(t_norm)
+                entries.append({"title": cand, "author": author, "year": year})
+        if len(entries) >= max_refs:
             break
-    return titles
+    return entries
+
+
+def extract_referenced_titles(text: str, max_refs: int = 8) -> List[str]:
+    """Trích xuất tên sách/tài liệu từ mục Tài liệu tham khảo (nếu có trong văn bản)."""
+    return [e["title"] for e in extract_referenced_entries(text, max_refs=max_refs)]
 
 
 def _extract_phrases_from_title(title: str) -> List[str]:
@@ -298,7 +317,9 @@ def extract_article_search_profile(raw_query: str) -> Dict[str, Any]:
     ).strip()
 
     if not article_title:
-        for ln in article_lines[:3]:
+        for ln in article_lines[:5]:
+            if re.match(r'^\[Trang\s+\d+\]$', ln.strip(), flags=re.IGNORECASE):
+                continue
             cleaned = _clean_article_title(ln)
             if 8 <= len(cleaned) <= 220 and not cleaned.lower().startswith(("tóm tắt", "abstract", "từ khóa", "keywords")):
                 article_title = cleaned
@@ -309,7 +330,8 @@ def extract_article_search_profile(raw_query: str) -> Dict[str, Any]:
             article_title = _clean_article_title(first_sentence)
 
     concepts = extract_core_concepts(article_body, title=article_title, max_concepts=6)
-    referenced_titles = extract_referenced_titles(article_body, max_refs=6)
+    referenced_entries = extract_referenced_entries(article_body, max_refs=6)
+    referenced_titles = [e["title"] for e in referenced_entries]
     search_terms = concepts[:4] if concepts else ([article_title] if article_title else [text[:120]])
 
     return {
@@ -317,14 +339,50 @@ def extract_article_search_profile(raw_query: str) -> Dict[str, Any]:
         "user_instruction": user_instruction or "Gợi ý tài liệu liên quan",
         "concepts": concepts,
         "referenced_titles": referenced_titles,
+        "referenced_entries": referenced_entries,
         "search_query": " ".join(search_terms[:3])[:220],
     }
 
 
-def recommend_qnu_library_materials(concepts: List[str], retriever=None, top_k_per_type: int = 3) -> Dict[str, Any]:
+_GROUNDING_STOPWORDS = {
+    "va", "cua", "cho", "voi", "trong", "tren", "tu", "den", "ve", "theo",
+    "hoc", "giao", "trinh", "sach", "tai", "lieu", "nghien", "cuu", "phuong",
+    "phap", "co", "ban", "hien", "nay", "mot", "so", "van", "de", "cac",
+    "nhung", "bai", "viet", "bao", "luan", "an", "khoa", "bo", "mon",
+}
+
+_FOREIGN_LANG_MARKERS = (
+    "tieng anh", "ngon ngu anh", "ngoai ngu", "english", "tieng trung",
+    "tieng nhat", "tieng han", "tieng phap", "dich thuat",
+)
+
+
+def _doc_passes_topic_grounding(doc: Dict[str, Any], concept_norms: List[str], concept_tokens: set) -> bool:
+    """Đảm bảo tài liệu gợi ý thực sự bám chủ đề (khớp cụm khái niệm hoặc >= 2 từ khóa thực nghĩa)."""
+    blob = _normalize_vn_iy(
+        f"{doc.get('title', '')} {doc.get('subject', '')} {doc.get('keywords', '')} {doc.get('major', '')}"
+    )
+    for c_norm in concept_norms:
+        if len(c_norm.split()) >= 2 and c_norm in blob:
+            return True
+    blob_tokens = set(blob.split())
+    matched = concept_tokens & blob_tokens
+    if len(matched) >= 2:
+        return True
+    if len(concept_tokens) <= 1 and len(matched) == 1:
+        return True
+    return False
+
+
+def recommend_qnu_library_materials(
+    concepts: List[str],
+    retriever=None,
+    top_k_per_type: int = 3,
+    target_majors: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """
     Truy vấn ngược đa khái niệm vào CSDL 37.559 tài liệu Thư viện QNU bằng
-    Multi-Query Reciprocal Rank Fusion (RRF) + Optional Semantic Rerank trên Top 30,
+    Multi-Query Reciprocal Rank Fusion (RRF) + Topic Grounding + Major Boost + Optional Semantic Rerank,
     sau đó phân nhóm thành Giáo trình, Luận văn và Sách tham khảo.
     """
     if not retriever or not hasattr(retriever, 'bm25') or not concepts:
@@ -340,11 +398,25 @@ def recommend_qnu_library_materials(concepts: List[str], retriever=None, top_k_p
     doc_by_id: Dict[str, Dict[str, Any]] = {}
     concept_hits_cnt: Dict[str, int] = {}
 
+    concept_norms = [_normalize_vn_iy(c) for c in concepts if c and len(c.strip()) >= 2]
+    concept_tokens = {
+        tok for cn in concept_norms for tok in cn.split()
+        if len(tok) >= 2 and tok not in _GROUNDING_STOPWORDS
+    }
+    article_is_foreign_lang = any(
+        any(m in cn for m in _FOREIGN_LANG_MARKERS) for cn in concept_norms
+    )
+    major_norms = [_normalize_vn_iy(m) for m in (target_majors or []) if m and len(m.strip()) >= 2]
+
     for c_idx, concept in enumerate(concepts):
         if not concept or len(concept.strip()) < 2:
             continue
         hits = retriever.bm25.search(concept, top_k=20)
-        strong_hits = [h for h in hits if h.get("score", 0) >= 2.5] or hits[:5]
+        strong_hits = [h for h in hits if h.get("score", 0) >= 2.5]
+        if not strong_hits and len(concept.split()) >= 2:
+            strong_hits = [h for h in hits if h.get("score", 0) >= 1.8][:3]
+        if not strong_hits:
+            continue
         weight = 1.15 if c_idx < 2 else 1.0
         seen_in_concept = set()
         for rank, h in enumerate(strong_hits, 1):
@@ -358,12 +430,31 @@ def recommend_qnu_library_materials(concepts: List[str], retriever=None, top_k_p
                 seen_in_concept.add(doc_id)
                 concept_hits_cnt[doc_id] = concept_hits_cnt.get(doc_id, 0) + 1
 
-    # Thưởng điểm cho tài liệu khớp nhiều khái niệm cốt lõi cùng lúc
+    # Thưởng điểm cho tài liệu khớp nhiều khái niệm, khớp ngành mục tiêu; phạt nhẹ tài liệu ngoại ngữ lạc đề
     for doc_id, cnt in concept_hits_cnt.items():
         if cnt > 1:
             rrf_scores[doc_id] += 0.015 * (cnt - 1)
+        doc = doc_by_id[doc_id]
+        if major_norms:
+            doc_major_blob = _normalize_vn_iy(
+                f"{doc.get('major', '')} {doc.get('department', '')} {doc.get('subject', '')}"
+            )
+            if any(mn in doc_major_blob for mn in major_norms):
+                rrf_scores[doc_id] += 0.012
+        if not article_is_foreign_lang:
+            title_subj_norm = _normalize_vn_iy(f"{doc.get('title', '')} {doc.get('subject', '')}")
+            if any(m in title_subj_norm for m in _FOREIGN_LANG_MARKERS):
+                rrf_scores[doc_id] -= 0.015
 
-    ranked_ids = sorted(doc_by_id.keys(), key=lambda did: rrf_scores.get(did, 0.0), reverse=True)
+    # Lọc Topic Grounding để loại các kết quả chỉ trùng 1 từ đơn chung chung
+    grounded_ids = [
+        did for did in doc_by_id.keys()
+        if _doc_passes_topic_grounding(doc_by_id[did], concept_norms, concept_tokens)
+    ]
+    if not grounded_ids:
+        grounded_ids = list(doc_by_id.keys())
+
+    ranked_ids = sorted(grounded_ids, key=lambda did: rrf_scores.get(did, 0.0), reverse=True)
     top_candidates = [doc_by_id[did] for did in ranked_ids[:30]]
 
     # Tầng 4 (Optional Semantic Rerank trên Top 30 nếu fastembed đã sẵn sàng trong RAM)

@@ -12,91 +12,47 @@ export function useChatStream() {
   const [statusText, setStatusText] = useState<string>('Sẵn sàng');
   const [statusType, setStatusType] = useState<'ok' | 'loading' | 'error'>('ok');
   const [sessionId] = useState<string>(() => 'session_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7));
-  const [activeDoc, setActiveDoc] = useState<ActiveDocumentInfo | null>(null);
+  const [activeDocs, setActiveDocs] = useState<ActiveDocumentInfo[]>([]);
   const [isUploadingDoc, setIsUploadingDoc] = useState<boolean>(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const uploadDoc = useCallback(async (file: File) => {
+  const uploadDoc = useCallback(async (files: File | File[]) => {
+    const fileList = Array.isArray(files) ? files : [files];
+    if (!fileList.length) return [];
     setIsUploadingDoc(true);
-    const userMsg: ChatMessage = {
-      id: 'user_' + Date.now(),
-      sender: 'user',
-      text: `📎 Đã tải lên tài liệu: **${file.name}** (${(file.size / 1024).toFixed(1)} KB)`,
-      timestamp: getCurrentTime(),
-    };
-    const botMsgId = 'bot_' + Date.now();
-    const botMsgPlaceholder: ChatMessage = {
-      id: botMsgId,
-      sender: 'bot',
-      text: '⏳ Đang chuyển đổi định dạng Markdown và lập chỉ mục nội dung...',
-      timestamp: getCurrentTime(),
-      isStreaming: true,
-    };
-    setMessages((prev) => [...prev, userMsg, botMsgPlaceholder]);
-
     try {
-      const res = await uploadDocument(file, sessionId);
-      setActiveDoc(res.meta);
-      const meta = res.meta;
-      const title = meta.title || meta.original_filename;
-      const introText = `Đã phân tích tài liệu **${title}** thành công! 📄\n\n- **Định dạng:** ${meta.format || 'Văn bản'}\n- **Quy mô:** ${meta.total_pages || 1} trang (${meta.total_chunks || 0} đoạn trích)\n\nBạn có thể đặt câu hỏi về nội dung tài liệu (câu trả lời sẽ có trích dẫn [Trang X, Mục Y]), hoặc nhấn nút bên dưới để tìm tài liệu liên quan tại thư viện QNU.`;
-
-      const docSrc: BookSource = {
-        doc_id: res.doc_id,
-        title: title,
-        format: meta.format || 'PDF',
-        location: `Tài liệu tải lên (${meta.total_pages || 1} trang)`,
-        is_uploaded: true,
-      };
-
-      const followUps: FollowUpSuggestion[] = [
-        { label: '🔍 Tìm sách liên quan tại Thư viện QNU', query: `tìm sách liên quan đến bài viết ${title}` },
-        { label: '📑 Tóm tắt nội dung chính', query: 'tóm tắt các điểm chính của tài liệu này' },
-        { label: '🎯 Phương pháp & kết quả chính', query: 'phương pháp và kết quả chính trong tài liệu là gì?' },
-      ];
-
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === botMsgId
-            ? {
-                ...m,
-                text: introText,
-                isStreaming: false,
-                sources: [docSrc],
-                totalFound: 1,
-                followUps,
-              }
-            : m
-        )
-      );
-    } catch (err: any) {
-      const errMsg = err.message || 'Lỗi xử lý tài liệu';
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === botMsgId
-            ? {
-                ...m,
-                text: `⚠️ Không thể xử lý tệp: ${errMsg}`,
-                isStreaming: false,
-                isError: true,
-              }
-            : m
-        )
-      );
-      throw err;
+      let latestDocs: ActiveDocumentInfo[] = [];
+      for (const file of fileList) {
+        const res = await uploadDocument(file, sessionId);
+        if (res.docs && res.docs.length > 0) {
+          latestDocs = res.docs;
+          setActiveDocs(res.docs);
+        } else if (res.meta) {
+          setActiveDocs((prev) => {
+            const next = [...prev.filter((d) => d.doc_id !== res.meta.doc_id), res.meta];
+            latestDocs = next;
+            return next;
+          });
+        }
+      }
+      return latestDocs;
     } finally {
       setIsUploadingDoc(false);
     }
   }, [sessionId]);
 
-  const removeDoc = useCallback(async () => {
+  const removeDoc = useCallback(async (docId?: string) => {
     try {
-      await removeSessionDocument(sessionId);
+      await removeSessionDocument(sessionId, docId);
     } catch {
       // Ignore
     }
-    setActiveDoc(null);
+    if (docId) {
+      setActiveDocs((prev) => prev.filter((d) => d.doc_id !== docId));
+    } else {
+      setActiveDocs([]);
+    }
   }, [sessionId]);
 
   const sendMessage = useCallback(async (queryText: string) => {
@@ -116,6 +72,14 @@ export function useChatStream() {
       sender: 'user',
       text: displayQuery,
       timestamp: getCurrentTime(),
+      ...(activeDocs.length > 0
+        ? {
+            attachedDocs: activeDocs.map((d) => ({
+              doc_id: d.doc_id,
+              filename: d.original_filename || d.title || 'Tài liệu',
+            })),
+          }
+        : {}),
     };
 
     const botMsgId = 'bot_' + Date.now();
@@ -192,7 +156,7 @@ export function useChatStream() {
             throw new Error(errMsg);
           },
         },
-        activeDoc?.doc_id
+        activeDocs.length ? activeDocs[activeDocs.length - 1].doc_id : undefined
       );
 
       setStatusText('Sẵn sàng');
@@ -229,7 +193,7 @@ export function useChatStream() {
       setIsStreaming(false);
       abortControllerRef.current = null;
     }
-  }, [isStreaming, sessionId, activeDoc]);
+  }, [isStreaming, sessionId, activeDocs]);
 
   const stopStreaming = useCallback(() => {
     if (abortControllerRef.current) {
@@ -241,13 +205,13 @@ export function useChatStream() {
   const clearChat = useCallback(() => {
     stopStreaming();
     setMessages([]);
-    if (activeDoc) {
+    if (activeDocs.length > 0) {
       removeSessionDocument(sessionId).catch(() => {});
-      setActiveDoc(null);
+      setActiveDocs([]);
     }
     setStatusText('Sẵn sàng');
     setStatusType('ok');
-  }, [stopStreaming, activeDoc, sessionId]);
+  }, [stopStreaming, activeDocs.length, sessionId]);
 
   return {
     messages,
@@ -255,7 +219,8 @@ export function useChatStream() {
     statusText,
     statusType,
     sessionId,
-    activeDoc,
+    activeDoc: activeDocs.length ? activeDocs[activeDocs.length - 1] : null,
+    activeDocs,
     isUploadingDoc,
     uploadDoc,
     removeDoc,

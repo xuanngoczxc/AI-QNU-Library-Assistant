@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useVoiceInput } from '../../hooks/useVoiceInput';
-import { Mic, Send, Square } from 'lucide-react';
+import { Mic, Send, Square, Paperclip, FileText, X, Loader2 } from 'lucide-react';
+import type { ActiveDocumentInfo } from '../../types';
 
 interface ComposerProps {
   isStreaming: boolean;
@@ -8,6 +9,10 @@ interface ComposerProps {
   onStopStreaming: () => void;
   onShowToast: (msg: string, type?: 'error' | 'success') => void;
   selectedMajor: string | null;
+  activeDocs?: ActiveDocumentInfo[];
+  isUploadingDoc?: boolean;
+  onUploadDoc?: (files: File | File[]) => Promise<any> | void;
+  onRemoveDoc?: (docId?: string) => void;
 }
 
 export const Composer: React.FC<ComposerProps> = ({
@@ -16,9 +21,14 @@ export const Composer: React.FC<ComposerProps> = ({
   onStopStreaming,
   onShowToast,
   selectedMajor,
+  activeDocs = [],
+  isUploadingDoc,
+  onUploadDoc,
+  onRemoveDoc,
 }) => {
   const [inputText, setInputText] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef(false);
 
   const { isRecording, toggleRecording } = useVoiceInput(
@@ -72,17 +82,85 @@ export const Composer: React.FC<ComposerProps> = ({
     }
   };
 
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFiles = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!selectedFiles.length || !onUploadDoc) return;
+
+    const validFiles: File[] = [];
+    for (const file of selectedFiles) {
+      const ext = file.name.split('.').pop()?.toLowerCase() || '';
+      if (!['pdf', 'docx'].includes(ext)) {
+        onShowToast(`Bỏ qua "${file.name}": chỉ hỗ trợ .pdf hoặc .docx`, 'error');
+        continue;
+      }
+      if (file.size > 15 * 1024 * 1024) {
+        onShowToast(`Bỏ qua "${file.name}": vượt quá 15 MB`, 'error');
+        continue;
+      }
+      validFiles.push(file);
+    }
+    if (!validFiles.length) return;
+
+    try {
+      await onUploadDoc(validFiles);
+      onShowToast(
+        validFiles.length === 1
+          ? `Đã đính kèm: ${validFiles[0].name}`
+          : `Đã đính kèm ${validFiles.length} tài liệu`,
+        'success'
+      );
+    } catch (err: any) {
+      onShowToast(err?.message || 'Không thể xử lý tài liệu đính kèm', 'error');
+    }
+  };
+
   return (
     <div className="composer-wrap">
+      {activeDocs.length > 0 && (
+        <div className="active-docs-bar" role="status">
+          {activeDocs.map((doc) => (
+            <div key={doc.doc_id} className="active-doc-chip">
+              <FileText size={13} className="active-doc-icon" />
+              <span className="active-doc-label" title={doc.original_filename || doc.title}>
+                <strong>{doc.original_filename || doc.title}</strong>
+                {doc.total_pages ? ` (${doc.total_pages} tr.)` : ''}
+              </span>
+              {onRemoveDoc && (
+                <button
+                  type="button"
+                  className="active-doc-close"
+                  onClick={() => onRemoveDoc(doc.doc_id)}
+                  title="Gỡ tài liệu này"
+                  aria-label={`Gỡ ${doc.original_filename || doc.title}`}
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       <form className="composer-form" onSubmit={handleSubmit}>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,.docx"
+          multiple
+          style={{ display: 'none' }}
+          onChange={handleFileChange}
+        />
         <textarea
           ref={textareaRef}
           className="composer-textarea"
           rows={1}
           placeholder={
-            selectedMajor
-              ? `Hỏi tài liệu ngành ${selectedMajor}...`
-              : 'Nhập câu hỏi tra cứu sách, giáo trình, vị trí, nội dung...'
+            activeDocs.length > 0
+              ? 'Hỏi nội dung tài liệu đang gắn hoặc tìm sách liên quan (bấm × để gỡ)...'
+              : selectedMajor
+                ? `Hỏi tài liệu ngành ${selectedMajor}...`
+                : 'Nhập câu hỏi tra cứu sách, giáo trình, vị trí, nội dung...'
           }
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
@@ -96,6 +174,19 @@ export const Composer: React.FC<ComposerProps> = ({
         />
 
         <div className="composer-actions">
+          {onUploadDoc && (
+            <button
+              type="button"
+              className="attach-btn"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isUploadingDoc || isStreaming}
+              title="Đính kèm bài báo (.pdf, .docx, tối đa 15MB)"
+              aria-label="Đính kèm bài báo"
+            >
+              {isUploadingDoc ? <Loader2 size={17} className="spin" /> : <Paperclip size={17} />}
+            </button>
+          )}
+
           <button
             type="button"
             className={`voice-btn ${isRecording ? 'recording' : ''}`}

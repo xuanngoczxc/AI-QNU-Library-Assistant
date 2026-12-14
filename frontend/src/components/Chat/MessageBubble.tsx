@@ -58,6 +58,16 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
       <div className="msg-body">
         <div className="bubble">
+          {isUser && message.attachedDocs && message.attachedDocs.length > 0 && (
+            <div className="user-attached-docs">
+              {message.attachedDocs.map((doc, i) => (
+                <span key={doc.doc_id || i} className="user-attached-pill" title={doc.filename}>
+                  <FileText size={12} />
+                  <span>{doc.filename}</span>
+                </span>
+              ))}
+            </div>
+          )}
           {showTyping ? (
             <TypingIndicator />
           ) : (
