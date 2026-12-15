@@ -2800,8 +2800,58 @@ async def chat(req: ChatRequest, fast_request: Request = None):
         req.query = clean_query_prefixes(req.query)
         normalized_query = normalize_text(req.query)
 
-        # Fast-Path: Gợi ý tài liệu phổ biến (phản hồi tức thì <5ms, không bị treo)
         q_norm_raw = normalize_text(req.query).strip()
+
+        # Fast-Path: Hỏi danh sách khoa / ngành của khoa (từ Data/_khoa_nganh_tree.json)
+        if re.search(
+            r"\b(?:co|gom|bao\s+gom|nhung|cac)\s+(?:nhung\s+|cac\s+)?(?:nganh|chuyen\s+nganh|khoa)\s+(?:nao|gi)\b"
+            r"|\bkhoa\s+[\w\s]{2,50}?\s+(?:co|gom)\s+(?:sach\s+)?(?:cua\s+)?(?:nhung\s+|cac\s+)?nganh\s+(?:nao|gi)\b",
+            q_norm_raw,
+        ):
+            _tree = _load_faculties_tree()
+            _fac_list = _tree.get("faculties") or []
+            if _fac_list:
+                _matched_fac = None
+                for _fac in _fac_list:
+                    _f_name = _fac.get("khoa", "")
+                    _f_norm = normalize_text(_f_name)
+                    _f_short = re.sub(r"^khoa\s+", "", _f_norm).strip()
+                    if _f_short and _f_short in q_norm_raw:
+                        _matched_fac = _fac
+                        break
+                if _matched_fac:
+                    _majors = _matched_fac.get("nganh") or []
+                    _m_lines = "\n".join(
+                        f"- **{m.get('nganh')}** ({m.get('count', 0)} tài liệu)"
+                        for m in _majors
+                    )
+                    _fups = [
+                        {"label": f"Tìm sách {m.get('nganh')}", "query": f"Tìm sách thuộc ngành {m.get('nganh')}"}
+                        for m in _majors[:3]
+                    ]
+                    return ChatResponse(
+                        answer=(
+                            f"**{_matched_fac.get('khoa')}** hiện có **{len(_majors)} ngành** đào tạo trong danh mục Thư viện QNU "
+                            f"(tổng {_matched_fac.get('total', 0)} lượt tài liệu):\n\n{_m_lines}"
+                        ),
+                        sources=[],
+                        total_sources=0,
+                        total_found=0,
+                        follow_up_suggestions=_fups,
+                    )
+                elif "khoa" in q_norm_raw and "nganh" not in q_norm_raw:
+                    _f_lines = "\n".join(
+                        f"- **{f.get('khoa')}** ({len(f.get('nganh') or [])} ngành)"
+                        for f in _fac_list
+                    )
+                    return ChatResponse(
+                        answer=f"Thư viện QNU hiện phân nhóm tài liệu theo **{len(_fac_list)} Khoa**:\n\n{_f_lines}",
+                        sources=[],
+                        total_sources=0,
+                        total_found=0,
+                    )
+
+        # Fast-Path: Gợi ý tài liệu phổ biến (phản hồi tức thì <5ms, không bị treo)
         if re.search(r"^(?:goi\s+y\s+)?(?:tai\s+lieu|sach)\s+(?:pho\s+bien|duoc\s+muon\s+nhieu|hay|kinh\s+dien)$|^goi\s+y\s+tai\s+lieu\s+pho\s+bien$", q_norm_raw):
             popular_titles = [
                 "Giáo trình Triết học Mác - Lênin",

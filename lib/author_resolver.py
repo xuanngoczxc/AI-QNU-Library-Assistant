@@ -19,7 +19,9 @@ PRONOUNS_AND_NON_AUTHORS = {
     "toi", "toii", "minh", "em", "anh", "chi", "ban", "ta", "chung", "ho", "nguoi",
     "nay", "kia", "do", "ay", "nao", "gi", "sao", "dau", "truong", "thu", "vien",
     "khoa", "lop", "nganh", "mon", "quy", "dinh", "noi", "kho", "phong", "sach",
-    "tai", "lieu", "giao", "trinh", "luan", "van", "hoc", "phan"
+    "tai", "lieu", "giao", "trinh", "luan", "van", "hoc", "phan",
+    "nhung", "cac", "mot", "nhieu", "moi", "tat", "ca", "chuyen", "linh", "vuc",
+    "chu", "de", "bo", "ai", "may", "bao", "nhung"
 }
 
 NON_AUTHOR_ENTITIES = {
@@ -140,6 +142,10 @@ def extract_author_and_remaining(query: str, author_index: Optional[AuthorIndex]
     if re.search(r'\b(?:quy\s+dinh|noi\s+quy|chinh\s+sach|dieu\s+khoan|quy\s+che)\b', q_norm) and not re.search(r'\b(?:tac\s+gia|dong\s+tac\s+gia|chu\s+bien)\b', q_norm):
         return None, None, None, None
 
+    # Không nhận diện "của những ngành/khoa/chủ đề nào" là tên tác giả
+    if re.search(r'\bcua\s+(?:nhung\s+|cac\s+)?(?:nganh|khoa|chuyen\s+nganh|linh\s+vuc|mon|chu\s+de)\b', q_norm) and not re.search(r'\b(?:tac\s+gia|dong\s+tac\s+gia|chu\s+bien)\b', q_norm):
+        return None, None, None, None
+
     # Không nhận diện hành động mượn/trả sách của thư viện
     if re.search(r'\b(?:tra|muon|gia\s+han|den|mat|giu|lam\s+mat|lam\s+hong)\s+sach\s+cua\b', q_norm):
         return None, None, None, None
@@ -199,19 +205,37 @@ def extract_author_and_remaining(query: str, author_index: Optional[AuthorIndex]
                         break
 
         # 2. Grammar fallback with slot boundary stripping
+        # Chỉ kích hoạt fallback khi: (a) người dùng nêu rõ từ khóa tác giả, (b) không có author_index,
+        # hoặc (c) từ đầu ứng viên là họ Việt Nam / tên riêng viết hoa trong câu gốc (tránh bắt nhầm "của cuộc sống", "của những ngành nào"...)
         if not matched_author:
+            has_explicit_author_cue = bool(re.search(
+                r'\b(?:tac\s+gia|tac\s+ga|dong\s+tac\s+gia|chu\s+bien|dich\s+gia|nha\s+van|nha\s+tho|tg)\b',
+                q_norm,
+            ))
             cleaned_tail = _SLOT_BOUNDARY_PATTERN.sub('', tail).strip()
             c_words = cleaned_tail.split()
-            if 2 <= len(c_words) <= 5:
-                cand = " ".join(c_words)
-                if cand not in NON_AUTHOR_ENTITIES and not all(w in PRONOUNS_AND_NON_AUTHORS for w in c_words):
-                    matched_author = cand
-                    remaining = tail[len(cand):].strip()
-            elif len(c_words) == 1:
-                cand = c_words[0]
-                if cand not in PRONOUNS_AND_NON_AUTHORS and len(cand) >= 2 and cand not in NON_AUTHOR_ENTITIES:
-                    matched_author = cand
-                    remaining = tail[len(cand):].strip()
+            has_proper_or_surname = bool(
+                c_words and (
+                    c_words[0] in VIETNAMESE_SURNAMES
+                    or bool(re.search(r'(?:^|\s)[A-ZĐÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][a-zàáâãèéêìíòóôõùúăđĩũơưạ-ỹ]+', query[m.end():]))
+                )
+            )
+            has_single_given_name_in_db = bool(
+                len(c_words) == 1 and author_index and author_index.author_lexicon
+                and c_words[0] not in PRONOUNS_AND_NON_AUTHORS
+                and any(c_words[0] == k.split()[-1] for k in author_index.author_lexicon)
+            )
+            if has_explicit_author_cue or author_index is None or has_proper_or_surname or has_single_given_name_in_db:
+                if 2 <= len(c_words) <= 5:
+                    cand = " ".join(c_words)
+                    if cand not in NON_AUTHOR_ENTITIES and not all(w in PRONOUNS_AND_NON_AUTHORS for w in c_words):
+                        matched_author = cand
+                        remaining = tail[len(cand):].strip()
+                elif len(c_words) == 1:
+                    cand = c_words[0]
+                    if cand not in PRONOUNS_AND_NON_AUTHORS and len(cand) >= 2 and cand not in NON_AUTHOR_ENTITIES:
+                        matched_author = cand
+                        remaining = tail[len(cand):].strip()
     else:
         # Pattern: "<Tên tác giả> có sách / tài liệu / giáo trình..."
         m_start = re.match(r'^([a-z\s]{3,35}?)\s+co\s+(?:nhung\s+|cac\s+)?(?:sach|tai\s+lieu|giao\s+trinh|cuon)\b', q_norm)
