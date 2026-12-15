@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useVoiceInput } from '../../hooks/useVoiceInput';
-import { Mic, Send, Square, Paperclip, FileText, X, Loader2 } from 'lucide-react';
+import { Mic, Send, Square, Paperclip, FileText, X, Loader2, ChevronUp, Check } from 'lucide-react';
 import type { ActiveDocumentInfo } from '../../types';
 import type { ModelOption } from '../../services/api';
 
@@ -34,9 +34,32 @@ export const Composer: React.FC<ComposerProps> = ({
   onRemoveDoc,
 }) => {
   const [inputText, setInputText] = useState('');
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const modelPickerRef = useRef<HTMLDivElement>(null);
   const isComposingRef = useRef(false);
+
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (modelPickerRef.current && !modelPickerRef.current.contains(ev.target as Node)) {
+        setModelMenuOpen(false);
+      }
+    };
+    const handleEsc = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setModelMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [modelMenuOpen]);
+
+  const currentModelObj =
+    availableModels.find((m) => m.id === selectedModel) || availableModels[0];
 
   const { isRecording, toggleRecording } = useVoiceInput(
     (transcribedText) => {
@@ -181,21 +204,48 @@ export const Composer: React.FC<ComposerProps> = ({
         />
 
         <div className="composer-actions">
-          {availableModels.length > 0 && onChangeModel && (
-            <select
-              className="model-select"
-              value={selectedModel || availableModels[0]?.id}
-              onChange={(e) => onChangeModel(e.target.value)}
-              disabled={isStreaming}
-              title="Chọn mô hình AI trả lời"
-              aria-label="Chọn mô hình AI"
-            >
-              {availableModels.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+          {availableModels.length > 0 && onChangeModel && currentModelObj && (
+            <div className="model-picker" ref={modelPickerRef}>
+              {modelMenuOpen && (
+                <div className="model-menu" role="listbox" aria-label="Danh sách mô hình AI">
+                  <div className="model-menu-header">Chọn mô hình AI</div>
+                  {availableModels.map((m) => {
+                    const active = m.id === currentModelObj.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        className={`model-option ${active ? 'active' : ''}`}
+                        onClick={() => {
+                          onChangeModel(m.id);
+                          setModelMenuOpen(false);
+                        }}
+                      >
+                        <div className="model-option-info">
+                          <span className="model-option-name">{m.label}</span>
+                          {m.provider && <span className="model-option-provider">{m.provider}</span>}
+                        </div>
+                        {active && <Check size={14} className="model-option-check" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <button
+                type="button"
+                className={`model-picker-btn ${modelMenuOpen ? 'open' : ''}`}
+                onClick={() => setModelMenuOpen((prev) => !prev)}
+                disabled={isStreaming}
+                title="Chọn mô hình AI trả lời"
+                aria-expanded={modelMenuOpen}
+                aria-haspopup="listbox"
+              >
+                <span className="model-picker-label">{currentModelObj.label}</span>
+                <ChevronUp size={13} className="model-picker-chevron" />
+              </button>
+            </div>
           )}
           {onUploadDoc && (
             <button
