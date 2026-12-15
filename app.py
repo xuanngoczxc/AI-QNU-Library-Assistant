@@ -27,6 +27,7 @@ from lib.config import (
     OPENROUTER_API_KEY, OPENROUTER_MODEL, OPENROUTER_FALLBACK_MODELS,
     OPENROUTER_BASE_URL, OPENROUTER_APP_TITLE, OPENROUTER_HTTP_REFERER,
     ADMIN_PASSWORD, VERCEL_READ_ONLY_MESSAGE, is_vercel_runtime, MAX_HISTORY,
+    AVAILABLE_MODELS,
 )
 from lib.state import (
     APP_START_TIME, ADMIN_TOKENS, persist_admin_tokens, is_valid_admin_token, llm_stats, llm_circuit,
@@ -75,6 +76,7 @@ from lib.digital_library_manager import (
 )
 from lib.llm_client import (
     call_llm, call_llm_async, stream_llm_async, check_backend, record_llm_failure,
+    active_llm_model_var,
 )
 from lib.llm_prompts import (
     sanitize_answer_text, build_general_chain, build_general_chain_async,
@@ -2791,6 +2793,7 @@ async def chat(req: ChatRequest, fast_request: Request = None):
     _user_agent = (req.user_agent or "").strip()
     if not _user_agent and fast_request:
         _user_agent = fast_request.headers.get("user-agent", "") or ""
+    _model_token = active_llm_model_var.set(req.model)
     try:
         # Preprocessing: Chuẩn hóa teen-code / tiếng lóng & bóc tiền tố cột Excel / câu chào hỏi
         req.query = normalize_student_slang(req.query)
@@ -4767,6 +4770,8 @@ Hãy thực hiện yêu cầu của người dùng một cách chính xác, logi
         if "connect" in err.lower() or "refused" in err.lower():
             raise HTTPException(503, "OpenRouter API không khả dụng.")
         raise HTTPException(500, err)
+    finally:
+        active_llm_model_var.reset(_model_token)
 
 
 def _stream_chunks(text: str, size: int = 96):
@@ -4802,6 +4807,7 @@ async def chat_stream(req: ChatRequest, fast_request: Request = None):
         if not _user_agent and fast_request:
             _user_agent = fast_request.headers.get("user-agent", "") or ""
 
+        _model_token = active_llm_model_var.set(req.model)
         try:
             if _is_long_article_recommendation_query(req.query):
                 response = await chat(req, fast_request=fast_request)
@@ -4979,8 +4985,14 @@ async def chat_stream(req: ChatRequest, fast_request: Request = None):
             yield _sse_event({"type": "error", "message": e.detail})
         except Exception as e:
             yield _sse_event({"type": "error", "message": str(e)})
+        finally:
+            active_llm_model_var.reset(_model_token)
 
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+@app.get("/api/models")
+async def list_models():
+    return {"default_model": OPENROUTER_MODEL, "models": AVAILABLE_MODELS}
 
 @app.get("/")
 def root():

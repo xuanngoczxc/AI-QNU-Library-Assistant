@@ -13,6 +13,7 @@ class ChatRequest(BaseModel):
     major: str = None
     doc_type: Optional[str] = None
     active_doc_id: Optional[str] = None
+    model: Optional[str] = None
     client_ip: str = ""
     user_agent: str = ""
 

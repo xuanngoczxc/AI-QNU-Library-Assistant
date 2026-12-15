@@ -9,13 +9,31 @@ from dotenv import load_dotenv
 load_dotenv()
 
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
-OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "qnu/qwen3.5-9b").strip()
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "qnu/qwen3.8-27b-q4").strip()
 _raw_fallback = os.getenv("OPENROUTER_FALLBACK_MODELS", "").strip()
 OPENROUTER_FALLBACK_MODELS = [
     m.strip()
     for m in _raw_fallback.split(",")
     if m.strip()
-] if _raw_fallback else []
+] if _raw_fallback else [
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemini-3.1-flash-lite-preview",
+    "kr/claude-sonnet-4.5",
+]
+
+AVAILABLE_MODELS = [
+    {"id": OPENROUTER_MODEL, "label": "Qwen 3.8 27B (QNU)", "provider": "QNU Local"},
+    {"id": "gemini/gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash Lite", "provider": "Google"},
+    {"id": "gemini/gemini-3.1-flash-lite-preview", "label": "Gemini 3.1 Flash Lite", "provider": "Google"},
+    {"id": "kr/claude-sonnet-4.5", "label": "Claude Sonnet 4.5", "provider": "Anthropic"},
+]
+# Deduplicate in case OPENROUTER_MODEL is changed to one of the above
+_seen_mids = set()
+AVAILABLE_MODELS = [
+    m for m in AVAILABLE_MODELS
+    if not (m["id"] in _seen_mids or _seen_mids.add(m["id"]))
+]
+ALLOWED_MODEL_IDS = {m["id"] for m in AVAILABLE_MODELS}
 
 _raw_base = os.getenv("OPENROUTER_BASE_URL", "https://qnu-9router.duckdns.org/v1").strip().rstrip("/")
 if _raw_base.endswith("/chat/completions"):

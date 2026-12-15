@@ -720,6 +720,40 @@
   cursor: not-allowed;
 }
 
+.model-select {
+  height: 28px;
+  max-width: 175px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--outline-variant);
+  background: var(--surface-container-low, rgba(255, 255, 255, 0.7));
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  text-overflow: ellipsis;
+}
+
+.model-select:hover:not(:disabled),
+.model-select:focus-visible {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.model-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .model-select {
+    max-width: 118px;
+    font-size: 11px;
+    padding: 0 6px;
+  }
+}
+
 .active-docs-bar {
   display: flex;
   flex-wrap: wrap;

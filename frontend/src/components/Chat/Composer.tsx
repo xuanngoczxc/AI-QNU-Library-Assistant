@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useVoiceInput } from '../../hooks/useVoiceInput';
 import { Mic, Send, Square, Paperclip, FileText, X, Loader2 } from 'lucide-react';
 import type { ActiveDocumentInfo } from '../../types';
+import type { ModelOption } from '../../services/api';
 
 interface ComposerProps {
   isStreaming: boolean;
@@ -11,6 +12,9 @@ interface ComposerProps {
   selectedMajor: string | null;
   activeDocs?: ActiveDocumentInfo[];
   isUploadingDoc?: boolean;
+  availableModels?: ModelOption[];
+  selectedModel?: string;
+  onChangeModel?: (modelId: string) => void;
   onUploadDoc?: (files: File | File[]) => Promise<any> | void;
   onRemoveDoc?: (docId?: string) => void;
 }
@@ -23,6 +27,9 @@ export const Composer: React.FC<ComposerProps> = ({
   selectedMajor,
   activeDocs = [],
   isUploadingDoc,
+  availableModels = [],
+  selectedModel,
+  onChangeModel,
   onUploadDoc,
   onRemoveDoc,
 }) => {
@@ -174,6 +181,22 @@ export const Composer: React.FC<ComposerProps> = ({
         />
 
         <div className="composer-actions">
+          {availableModels.length > 0 && onChangeModel && (
+            <select
+              className="model-select"
+              value={selectedModel || availableModels[0]?.id}
+              onChange={(e) => onChangeModel(e.target.value)}
+              disabled={isStreaming}
+              title="Chọn mô hình AI trả lời"
+              aria-label="Chọn mô hình AI"
+            >
+              {availableModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          )}
           {onUploadDoc && (
             <button
               type="button"

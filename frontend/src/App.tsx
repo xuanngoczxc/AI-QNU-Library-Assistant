@@ -56,6 +56,9 @@ export const App: React.FC = () => {
     isStreaming,
     activeDocs,
     isUploadingDoc,
+    availableModels,
+    selectedModel,
+    changeModel,
     uploadDoc,
     removeDoc,
     sendMessage,
@@ -137,6 +140,9 @@ export const App: React.FC = () => {
           selectedMajor={selectedMajor}
           activeDocs={activeDocs}
           isUploadingDoc={isUploadingDoc}
+          availableModels={availableModels}
+          selectedModel={selectedModel}
+          onChangeModel={changeModel}
           onUploadDoc={uploadDoc}
           onRemoveDoc={removeDoc}
         />

@@ -6,6 +6,7 @@ import time
 import re
 import json
 import asyncio
+import contextvars
 import httpx
 from typing import Optional, AsyncGenerator
 
@@ -14,7 +15,64 @@ from fastapi import HTTPException
 from .config import (
     OPENROUTER_API_KEY, OPENROUTER_MODEL, OPENROUTER_FALLBACK_MODELS,
     OPENROUTER_BASE_URL, OPENROUTER_APP_TITLE, OPENROUTER_HTTP_REFERER,
+    ALLOWED_MODEL_IDS,
 )
+
+active_llm_model_var: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "active_llm_model", default=None
+)
+
+# Per-model circuit state so one offline/deleted model (e.g. local qwen) never blocks other models
+_model_circuits: dict[str, dict] = {}
+
+
+def _get_model_cb(model_name: str) -> dict:
+    cb = _model_circuits.get(model_name)
+    if cb is None:
+        cb = {
+            "state": "closed",
+            "failures": 0,
+            "opened_at": 0.0,
+            "failure_threshold": llm_circuit.get("failure_threshold", 5),
+            "cooldown_seconds": llm_circuit.get("cooldown_seconds", 60),
+        }
+        _model_circuits[model_name] = cb
+    return cb
+
+
+def _is_model_circuit_open(model_name: str) -> bool:
+    cb = _get_model_cb(model_name)
+    if cb["state"] == "open":
+        elapsed = time.time() - cb["opened_at"]
+        if elapsed < cb["cooldown_seconds"]:
+            return True
+        cb["state"] = "half_open"
+    return False
+
+
+def _record_model_failure(model_name: str, error_msg: str) -> None:
+    llm_stats["failures"] += 1
+    llm_stats["last_error"] = error_msg
+    cb = _get_model_cb(model_name)
+    cb["failures"] += 1
+    if cb["state"] in ("closed", "half_open") and cb["failures"] >= cb["failure_threshold"]:
+        cb["state"] = "open"
+        cb["opened_at"] = time.time()
+        logger.error("Model circuit [%s] → OPEN (failures=%d, cooldown=%ss)", model_name, cb["failures"], cb["cooldown_seconds"])
+
+
+def _on_model_success(model_name: str, elapsed: float, tag: str, length: int) -> None:
+    cb = _get_model_cb(model_name)
+    cb["state"] = "closed"
+    cb["failures"] = 0
+    _on_llm_success(model_name, elapsed, tag, length)
+
+
+def _resolve_model_chain(override_model: Optional[str] = None) -> list[str]:
+    chosen = (override_model or active_llm_model_var.get() or "").strip()
+    primary = chosen if chosen in ALLOWED_MODEL_IDS else OPENROUTER_MODEL
+    chain = [primary] + [m for m in OPENROUTER_FALLBACK_MODELS if m != primary]
+    return chain
 from .state import llm_stats, llm_circuit
 from .logging_setup import logger
 
@@ -83,7 +141,39 @@ def _get_headers() -> dict:
     }
 
 
-async def call_llm_async(messages: list, temperature: float = 0.3) -> str:
+def _extract_content_from_response(response: httpx.Response) -> str:
+    """Parse both standard JSON chat completions and forced text/event-stream SSE responses."""
+    ct = (response.headers.get("content-type") or "").lower()
+    raw_text = response.text or ""
+    if "text/event-stream" in ct or raw_text.lstrip().startswith("data:"):
+        parts: list[str] = []
+        for line in raw_text.splitlines():
+            s = line.strip()
+            if not s.startswith("data:"):
+                continue
+            data_str = s[5:].strip()
+            if not data_str or data_str == "[DONE]":
+                continue
+            try:
+                chunk = json.loads(data_str)
+            except Exception:
+                continue
+            choices = chunk.get("choices") or []
+            if not choices:
+                continue
+            c0 = choices[0]
+            delta = c0.get("delta") or {}
+            msg = c0.get("message") or {}
+            piece = delta.get("content") or msg.get("content") or ""
+            if piece:
+                parts.append(piece)
+        return "".join(parts)
+
+    payload = response.json()
+    return payload["choices"][0]["message"].get("content", "") or ""
+
+
+async def call_llm_async(messages: list, temperature: float = 0.3, model: Optional[str] = None) -> str:
     """
     Non-blocking async call to OpenRouter with retry, fallback models, and circuit breaker.
     Uses httpx.AsyncClient so FastAPI's event loop is never blocked.
@@ -91,18 +181,20 @@ async def call_llm_async(messages: list, temperature: float = 0.3) -> str:
     if not OPENROUTER_API_KEY:
         raise HTTPException(503, "OPENROUTER_API_KEY is not configured")
 
-    _check_circuit_breaker()
     llm_stats["calls"] += 1
     request_start = time.time()
     last_error: Optional[str] = None
 
-    model_chain = [OPENROUTER_MODEL] + list(OPENROUTER_FALLBACK_MODELS)
+    model_chain = _resolve_model_chain(model)
     max_retries = 2
 
     timeout_config = httpx.Timeout(60.0, connect=10.0)
 
     async with httpx.AsyncClient(timeout=timeout_config) as client:
         for model_idx, model_name in enumerate(model_chain):
+            if _is_model_circuit_open(model_name):
+                logger.warning("Model circuit OPEN for %s, skipping to next model", model_name)
+                continue
             has_next_model = model_idx < len(model_chain) - 1
             for attempt in range(max_retries):
                 try:
@@ -141,7 +233,7 @@ async def call_llm_async(messages: list, temperature: float = 0.3) -> str:
 
                     if response.status_code != 200:
                         last_error = f"OpenRouter error [{response.status_code}]: {response.text[:200]}"
-                        record_llm_failure(last_error)
+                        _record_model_failure(model_name, last_error)
                         # Fast-fail on upstream gateway errors (502/503/504) if fallback exists or after 1s
                         if response.status_code in (502, 503, 504) and has_next_model:
                             logger.warning("LLM %s upstream [%s] → switching to fallback", model_name, response.status_code)
@@ -154,17 +246,12 @@ async def call_llm_async(messages: list, temperature: float = 0.3) -> str:
                             continue
                         break
 
-                    try:
-                        payload = response.json()
-                    except Exception:
-                        raw_clean = response.text.split("data: [DONE]")[0].strip()
-                        payload = json.loads(raw_clean)
-                    content = payload["choices"][0]["message"].get("content", "") or ""
+                    content = _extract_content_from_response(response)
                     if "<think>" in content:
                         content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
                     elapsed = time.time() - request_start
                     tag = "primary" if model_idx == 0 else f"fallback#{model_idx}"
-                    _on_llm_success(model_name, elapsed, tag, len(content))
+                    _on_model_success(model_name, elapsed, tag, len(content))
                     return content
 
                 except HTTPException:
@@ -184,7 +271,7 @@ async def call_llm_async(messages: list, temperature: float = 0.3) -> str:
     raise HTTPException(503, f"LLM API error: {last_error}")
 
 
-async def stream_llm_async(messages: list, temperature: float = 0.3) -> AsyncGenerator[str, None]:
+async def stream_llm_async(messages: list, temperature: float = 0.3, model: Optional[str] = None) -> AsyncGenerator[str, None]:
     """
     True SSE streaming generator from OpenRouter.
     Yields text delta chunks in real-time as the LLM produces them.
@@ -193,15 +280,17 @@ async def stream_llm_async(messages: list, temperature: float = 0.3) -> AsyncGen
     if not OPENROUTER_API_KEY:
         raise HTTPException(503, "OPENROUTER_API_KEY is not configured")
 
-    _check_circuit_breaker()
     llm_stats["calls"] += 1
     request_start = time.time()
     last_error: Optional[str] = None
 
-    model_chain = [OPENROUTER_MODEL] + list(OPENROUTER_FALLBACK_MODELS)
+    model_chain = _resolve_model_chain(model)
     timeout_config = httpx.Timeout(120.0, connect=15.0)
 
     for model_idx, model_name in enumerate(model_chain):
+        if _is_model_circuit_open(model_name):
+            logger.warning("Stream model circuit OPEN for %s, skipping", model_name)
+            continue
         try:
             async with httpx.AsyncClient(timeout=timeout_config) as client:
                 stream_payload = {
@@ -222,7 +311,7 @@ async def stream_llm_async(messages: list, temperature: float = 0.3) -> AsyncGen
                         err_body = await response.aread()
                         last_error = f"Model {model_name} HTTP {response.status_code}: {err_body.decode(errors='replace')[:200]}"
                         logger.warning("Stream failed on %s: %s -> trying fallback", model_name, last_error)
-                        record_llm_failure(last_error)
+                        _record_model_failure(model_name, last_error)
                         continue
 
                     # Stream succeeded, yield chunks with real-time <think> filtering
@@ -279,13 +368,13 @@ async def stream_llm_async(messages: list, temperature: float = 0.3) -> AsyncGen
 
                     elapsed = time.time() - request_start
                     tag = "primary" if model_idx == 0 else f"fallback#{model_idx}"
-                    _on_llm_success(model_name, elapsed, tag, streamed_total)
+                    _on_model_success(model_name, elapsed, tag, streamed_total)
                     return
 
         except Exception as e:
             last_error = f"Stream exception on {model_name}: {str(e)[:200]}"
             logger.warning("%s -> trying fallback", last_error)
-            record_llm_failure(last_error)
+            _record_model_failure(model_name, last_error)
             continue
 
     record_llm_failure(last_error or "All stream models failed")
@@ -293,10 +382,11 @@ async def stream_llm_async(messages: list, temperature: float = 0.3) -> AsyncGen
     raise HTTPException(503, f"LLM Stream API error: {last_error}")
 
 
-def call_llm(messages: list, temperature: float = 0.3) -> str:
+def call_llm(messages: list, temperature: float = 0.3, model: Optional[str] = None) -> str:
     """
     Synchronous fallback wrapper for call_llm (keeps backwards compatibility for sync code).
     """
+    chosen = (model or active_llm_model_var.get() or "").strip() or None
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -306,6 +396,6 @@ def call_llm(messages: list, temperature: float = 0.3) -> str:
         # If already in an event loop, run in a separate thread to prevent event loop lock
         import concurrent.futures
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            return pool.submit(asyncio.run, call_llm_async(messages, temperature)).result()
+            return pool.submit(asyncio.run, call_llm_async(messages, temperature, chosen)).result()
     else:
-        return asyncio.run(call_llm_async(messages, temperature))
+        return asyncio.run(call_llm_async(messages, temperature, chosen))

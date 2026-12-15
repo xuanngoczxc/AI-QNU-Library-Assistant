@@ -22,12 +22,25 @@ export interface StreamChatCallbacks {
   onError?: (errorMsg: string) => void;
 }
 
+export interface ModelOption {
+  id: string;
+  label: string;
+  provider?: string;
+}
+
+export async function fetchAvailableModels(): Promise<{ default_model: string; models: ModelOption[] }> {
+  const res = await fetch('/api/models');
+  if (!res.ok) throw new Error('Không thể tải danh sách model');
+  return res.json();
+}
+
 export async function fetchChatStream(
   query: string,
   sessionId: string,
   signal: AbortSignal,
   callbacks: StreamChatCallbacks,
-  activeDocId?: string
+  activeDocId?: string,
+  model?: string
 ): Promise<void> {
   const response = await fetch('/chat/stream', {
     method: 'POST',
@@ -36,6 +49,7 @@ export async function fetchChatStream(
       query,
       session_id: sessionId,
       active_doc_id: activeDocId,
+      model,
       client_ip: '',
       user_agent: navigator.userAgent,
     }),

@@ -1,6 +1,13 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import type { ChatMessage, BookSource, FollowUpSuggestion, ActiveDocumentInfo } from '../types';
-import { fetchChatStream, uploadDocument, removeSessionDocument } from '../services/api';
+import { fetchChatStream, uploadDocument, removeSessionDocument, fetchAvailableModels, type ModelOption } from '../services/api';
+
+const DEFAULT_MODELS: ModelOption[] = [
+  { id: 'qnu/qwen3.8-27b-q4', label: 'Qwen 3.8 27B (QNU)', provider: 'QNU Local' },
+  { id: 'gemini/gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', provider: 'Google' },
+  { id: 'gemini/gemini-3.1-flash-lite-preview', label: 'Gemini 3.1 Flash Lite', provider: 'Google' },
+  { id: 'kr/claude-sonnet-4.5', label: 'Claude Sonnet 4.5', provider: 'Anthropic' },
+];
 
 function getCurrentTime(): string {
   return new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
@@ -14,6 +21,28 @@ export function useChatStream() {
   const [sessionId] = useState<string>(() => 'session_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7));
   const [activeDocs, setActiveDocs] = useState<ActiveDocumentInfo[]>([]);
   const [isUploadingDoc, setIsUploadingDoc] = useState<boolean>(false);
+  const [availableModels, setAvailableModels] = useState<ModelOption[]>(DEFAULT_MODELS);
+  const [selectedModel, setSelectedModel] = useState<string>(
+    () => localStorage.getItem('qnu_selected_model') || 'qnu/qwen3.8-27b-q4'
+  );
+
+  useEffect(() => {
+    fetchAvailableModels()
+      .then((res) => {
+        if (res.models?.length) {
+          setAvailableModels(res.models);
+          setSelectedModel((prev) =>
+            res.models.some((m) => m.id === prev) ? prev : res.default_model || res.models[0].id
+          );
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const changeModel = useCallback((modelId: string) => {
+    setSelectedModel(modelId);
+    localStorage.setItem('qnu_selected_model', modelId);
+  }, []);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -156,7 +185,8 @@ export function useChatStream() {
             throw new Error(errMsg);
           },
         },
-        activeDocs.length ? activeDocs[activeDocs.length - 1].doc_id : undefined
+        activeDocs.length ? activeDocs[activeDocs.length - 1].doc_id : undefined,
+        selectedModel
       );
 
       setStatusText('Sẵn sàng');
@@ -193,7 +223,7 @@ export function useChatStream() {
       setIsStreaming(false);
       abortControllerRef.current = null;
     }
-  }, [isStreaming, sessionId, activeDocs]);
+  }, [isStreaming, sessionId, activeDocs, selectedModel]);
 
   const stopStreaming = useCallback(() => {
     if (abortControllerRef.current) {
@@ -222,6 +252,9 @@ export function useChatStream() {
     activeDoc: activeDocs.length ? activeDocs[activeDocs.length - 1] : null,
     activeDocs,
     isUploadingDoc,
+    availableModels,
+    selectedModel,
+    changeModel,
     uploadDoc,
     removeDoc,
     sendMessage,
