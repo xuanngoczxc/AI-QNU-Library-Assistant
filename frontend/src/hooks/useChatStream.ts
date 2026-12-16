@@ -3,7 +3,7 @@ import type { ChatMessage, BookSource, FollowUpSuggestion, ActiveDocumentInfo } 
 import { fetchChatStream, uploadDocument, removeSessionDocument, fetchAvailableModels, type ModelOption } from '../services/api';
 
 const DEFAULT_MODELS: ModelOption[] = [
-  { id: 'qnu/qwen3.8-27b-q4', label: 'Qwen 3.8 27B (QNU)', provider: 'QNU Local' },
+  { id: 'qnu/qwen4-35b-a3b', label: 'Qwen 4 35B-A3B (QNU)', provider: 'QNU Local' },
   { id: 'gemini/gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', provider: 'Google' },
   { id: 'gemini/gemini-3.1-flash-lite-preview', label: 'Gemini 3.1 Flash Lite', provider: 'Google' },
   { id: 'kr/claude-sonnet-4.5', label: 'Claude Sonnet 4.5', provider: 'Anthropic' },
@@ -23,7 +23,7 @@ export function useChatStream() {
   const [isUploadingDoc, setIsUploadingDoc] = useState<boolean>(false);
   const [availableModels, setAvailableModels] = useState<ModelOption[]>(DEFAULT_MODELS);
   const [selectedModel, setSelectedModel] = useState<string>(
-    () => localStorage.getItem('qnu_selected_model') || 'qnu/qwen3.8-27b-q4'
+    () => localStorage.getItem('qnu_selected_model') || 'qnu/qwen4-35b-a3b'
   );
 
   useEffect(() => {
@@ -36,7 +36,7 @@ export function useChatStream() {
           );
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const changeModel = useCallback((modelId: string) => {
@@ -103,11 +103,11 @@ export function useChatStream() {
       timestamp: getCurrentTime(),
       ...(activeDocs.length > 0
         ? {
-            attachedDocs: activeDocs.map((d) => ({
-              doc_id: d.doc_id,
-              filename: d.original_filename || d.title || 'Tài liệu',
-            })),
-          }
+          attachedDocs: activeDocs.map((d) => ({
+            doc_id: d.doc_id,
+            filename: d.original_filename || d.title || 'Tài liệu',
+          })),
+        }
         : {}),
     };
 
@@ -170,13 +170,13 @@ export function useChatStream() {
               prev.map((msg) =>
                 msg.id === botMsgId
                   ? {
-                      ...msg,
-                      text: accumulatedText,
-                      isStreaming: false,
-                      sources: fetchedSources,
-                      totalFound: fetchedTotal,
-                      followUps: fetchedFollowUps,
-                    }
+                    ...msg,
+                    text: accumulatedText,
+                    isStreaming: false,
+                    sources: fetchedSources,
+                    totalFound: fetchedTotal,
+                    followUps: fetchedFollowUps,
+                  }
                   : msg
               )
             );
@@ -210,11 +210,11 @@ export function useChatStream() {
           prev.map((msg) =>
             msg.id === botMsgId
               ? {
-                  ...msg,
-                  text: accumulatedText || `⚠️ Đã xảy ra lỗi: ${errorDetails}`,
-                  isStreaming: false,
-                  isError: true,
-                }
+                ...msg,
+                text: accumulatedText || `⚠️ Đã xảy ra lỗi: ${errorDetails}`,
+                isStreaming: false,
+                isError: true,
+              }
               : msg
           )
         );
@@ -236,7 +236,7 @@ export function useChatStream() {
     stopStreaming();
     setMessages([]);
     if (activeDocs.length > 0) {
-      removeSessionDocument(sessionId).catch(() => {});
+      removeSessionDocument(sessionId).catch(() => { });
       setActiveDocs([]);
     }
     setStatusText('Sẵn sàng');
