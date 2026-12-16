@@ -21,8 +21,17 @@ OPENROUTER_FALLBACK_MODELS = [
     "kr/claude-sonnet-4.5",
 ]
 
+def _format_qnu_model_label(model_id: str) -> str:
+    short = model_id.split("/", 1)[-1]
+    if "qwen4-35b-a3b" in short:
+        return "Qwen 4 35B-A3B (QNU)"
+    if "qwen3.8-27b" in short:
+        return "Qwen 3.8 27B (QNU)"
+    return f"{short} (QNU)"
+
+
 AVAILABLE_MODELS = [
-    {"id": OPENROUTER_MODEL, "label": "Qwen 3.8 27B (QNU)", "provider": "QNU Local"},
+    {"id": OPENROUTER_MODEL, "label": _format_qnu_model_label(OPENROUTER_MODEL), "provider": "QNU Local"},
     {"id": "gemini/gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash Lite", "provider": "Google"},
     {"id": "gemini/gemini-3.1-flash-lite-preview", "label": "Gemini 3.1 Flash Lite", "provider": "Google"},
     {"id": "kr/claude-sonnet-4.5", "label": "Claude Sonnet 4.5", "provider": "Anthropic"},

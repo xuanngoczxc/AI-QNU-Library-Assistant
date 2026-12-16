@@ -142,10 +142,16 @@ def _get_headers() -> dict:
 
 
 def _extract_content_from_response(response: httpx.Response) -> str:
-    """Parse both standard JSON chat completions and forced text/event-stream SSE responses."""
+    """Parse both standard JSON chat completions (including trailing data: [DONE]) and SSE responses."""
+    raw_text = (response.text or "").strip()
+    if raw_text.startswith("{"):
+        raw_clean = raw_text.split("data: [DONE]")[0].strip()
+        payload = json.loads(raw_clean)
+        msg = payload["choices"][0]["message"]
+        return msg.get("content") or msg.get("reasoning") or ""
+
     ct = (response.headers.get("content-type") or "").lower()
-    raw_text = response.text or ""
-    if "text/event-stream" in ct or raw_text.lstrip().startswith("data:"):
+    if "text/event-stream" in ct or raw_text.startswith("data:"):
         parts: list[str] = []
         for line in raw_text.splitlines():
             s = line.strip()
