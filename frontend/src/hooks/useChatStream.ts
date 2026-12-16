@@ -36,7 +36,7 @@ export function useChatStream() {
           );
         }
       })
-      .catch(() => { });
+      .catch(() => {});
   }, []);
 
   const changeModel = useCallback((modelId: string) => {
@@ -103,11 +103,11 @@ export function useChatStream() {
       timestamp: getCurrentTime(),
       ...(activeDocs.length > 0
         ? {
-          attachedDocs: activeDocs.map((d) => ({
-            doc_id: d.doc_id,
-            filename: d.original_filename || d.title || 'Tài liệu',
-          })),
-        }
+            attachedDocs: activeDocs.map((d) => ({
+              doc_id: d.doc_id,
+              filename: d.original_filename || d.title || 'Tài liệu',
+            })),
+          }
         : {}),
     };
 
@@ -170,13 +170,13 @@ export function useChatStream() {
               prev.map((msg) =>
                 msg.id === botMsgId
                   ? {
-                    ...msg,
-                    text: accumulatedText,
-                    isStreaming: false,
-                    sources: fetchedSources,
-                    totalFound: fetchedTotal,
-                    followUps: fetchedFollowUps,
-                  }
+                      ...msg,
+                      text: accumulatedText,
+                      isStreaming: false,
+                      sources: fetchedSources,
+                      totalFound: fetchedTotal,
+                      followUps: fetchedFollowUps,
+                    }
                   : msg
               )
             );
@@ -210,11 +210,11 @@ export function useChatStream() {
           prev.map((msg) =>
             msg.id === botMsgId
               ? {
-                ...msg,
-                text: accumulatedText || `⚠️ Đã xảy ra lỗi: ${errorDetails}`,
-                isStreaming: false,
-                isError: true,
-              }
+                  ...msg,
+                  text: accumulatedText || `⚠️ Đã xảy ra lỗi: ${errorDetails}`,
+                  isStreaming: false,
+                  isError: true,
+                }
               : msg
           )
         );
@@ -236,7 +236,7 @@ export function useChatStream() {
     stopStreaming();
     setMessages([]);
     if (activeDocs.length > 0) {
-      removeSessionDocument(sessionId).catch(() => { });
+      removeSessionDocument(sessionId).catch(() => {});
       setActiveDocs([]);
     }
     setStatusText('Sẵn sàng');
